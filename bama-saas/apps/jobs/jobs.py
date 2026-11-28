@@ -40,6 +40,7 @@ from apps.core.models import (
     DealScoreCache,
     DetailPageCheck,
     FetchRun,
+    IngestReject,
     JobRun,
     ListingEpisode,
     MarketIndex,
@@ -926,6 +927,9 @@ PRUNE_DEFAULT_DAYS = 7
 # links and saved cars keep their picture for a month, and the archive stays
 # bounded instead of growing ~21 MB a day with every removal.
 REMOVED_PHOTO_DAYS = 30
+# Storage policy: keep 30 days of raw rejected payloads for parser debugging,
+# then drop older rows so history_ingestreject stays bounded.
+INGEST_REJECT_RETENTION_DAYS = 30
 _PRUNE_BATCH = 5000
 
 
@@ -954,11 +958,13 @@ def prune(*, days: int = PRUNE_DEFAULT_DAYS, dry_run: bool = False) -> dict:
     now = timezone.now()
     cutoff = now - timedelta(days=days)
     coverage_cutoff = min(cutoff, now - timedelta(days=FEED_DEPTH_WINDOW_DAYS))
+    reject_cutoff = now - timedelta(days=max(days, INGEST_REJECT_RETENTION_DAYS))
 
     targets = {
         "observations": AdObservation.objects.filter(observed_at__lt=cutoff),
         "page_coverage": PageCoverage.objects.filter(fetched_at__lt=coverage_cutoff),
         "job_runs": JobRun.objects.filter(started_at__lt=cutoff),
+        "ingest_rejects": IngestReject.objects.filter(observed_at__lt=reject_cutoff),
     }
     counts = {
         "days": days, "cutoff": cutoff.isoformat(),

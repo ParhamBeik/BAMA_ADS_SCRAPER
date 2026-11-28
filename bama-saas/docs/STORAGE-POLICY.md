@@ -24,8 +24,12 @@ column, a volume, a downloader or a cache.
    `PriceObservation`, and lifecycle analytics read `ListingEpisode`.
 4. **Keep version history.** `AdVersion.payload` is the only record of how an ad
    changed; do not drop it.
-5. **No backups or second copies** on the VPS, the Mac or external drives,
-   until a backup plan is written down and approved.
+5. **Prune aged ingest rejects.** `prune` drops `IngestReject` rows older than
+   **30 days** (`INGEST_REJECT_RETENTION_DAYS`), keeping a full month of raw
+   rejected payloads for parser debugging without unbounded TOAST growth.
+6. **External-USB backup policy (approved 2026-11-28).** The VPS keeps strictly
+   one rolling `zstd`-compressed encrypted dump in `/var/backups/bama/`,
+   pulled periodically to an external USB drive (never the Mac's internal SSD).
 
 ## Why
 

@@ -406,6 +406,23 @@ def test_prune_never_deletes_coverage_inside_the_depth_window():
     assert PageCoverage.objects.count() == 1
 
 
+@pytest.mark.django_db
+def test_prune_drops_old_ingest_rejects_and_keeps_recent():
+    now = timezone.now()
+    old = now - timedelta(days=35)
+    recent = now - timedelta(days=10)
+    IngestReject.objects.create(code="old1", rule="missing_price", observed_at=old)
+    keep = IngestReject.objects.create(code="new1", rule="missing_price", observed_at=recent)
+
+    dry = prune(days=7, dry_run=True)
+    assert dry["ingest_rejects"] == 1
+    assert IngestReject.objects.count() == 2
+
+    res = prune(days=7, dry_run=False)
+    assert res["ingest_rejects"] == 1
+    assert list(IngestReject.objects.values_list("pk", flat=True)) == [keep.pk]
+
+
 def _run(**kw):
     kw.setdefault("source", FetchRun.Source.LIVE_FETCH)
     kw.setdefault("status", FetchRun.Status.SUCCEEDED)
