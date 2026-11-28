@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import statistics
 from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from pathlib import Path
 
@@ -17,7 +18,6 @@ from django.conf import settings
 from django.core.cache import cache
 from django.db import transaction
 from django.db.models import Count, F, Q
-from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from apps.common.parsing import image_urls
@@ -1016,6 +1016,8 @@ IMAGE_SWEEP_BATCH = 700
 # Stop a tick after this many answers in a row that say nothing: the CDN or
 # our egress is in trouble, and pressing on would only add requests to it.
 IMAGE_SWEEP_UNKNOWN_STREAK = 20
+_IMAGE_SWEEP_WORKERS = 8
+_IMAGE_SWEEP_CHUNK = 16
 
 
 def image_sweep(*, limit: int = IMAGE_SWEEP_BATCH) -> dict:
@@ -1028,28 +1030,40 @@ def image_sweep(*, limit: int = IMAGE_SWEEP_BATCH) -> dict:
     from apps.core.images import cover_status
 
     now = timezone.now()
-    qs = (Ad.objects.filter(status=Ad.Status.ACTIVE)
-          .filter(Q(image_checked_at__isnull=True) |
-                  Q(image_checked_at__lt=now - timedelta(hours=20)))
-          .order_by(F("image_checked_at").asc(nulls_first=True))
-          .only("code", "primary_image_url", "image_urls")[:limit])
+    ads = list(
+        Ad.objects.filter(status=Ad.Status.ACTIVE)
+        .filter(Q(image_checked_at__isnull=True) |
+                Q(image_checked_at__lt=now - timedelta(hours=20)))
+        .order_by(F("image_checked_at").asc(nulls_first=True))
+        .only("code", "primary_image_url", "image_urls", "image_dead_at")[:limit]
+    )
     counts: Counter = Counter()
+    to_update: list[Ad] = []
     streak = 0
-    for ad in qs:
-        verdict = cover_status(ad.primary_image_url or next(iter(ad.image_urls or []), ""))
-        counts[verdict] += 1
-        if verdict == "unknown":
-            streak += 1
-            if streak >= IMAGE_SWEEP_UNKNOWN_STREAK:
-                counts["stopped_early"] = 1
+    stopped = False
+    with ThreadPoolExecutor(max_workers=_IMAGE_SWEEP_WORKERS) as pool:
+        for i in range(0, len(ads), _IMAGE_SWEEP_CHUNK):
+            chunk = ads[i:i + _IMAGE_SWEEP_CHUNK]
+            urls = [ad.primary_image_url or next(iter(ad.image_urls or []), "") for ad in chunk]
+            verdicts = list(pool.map(cover_status, urls))
+            checked_at = timezone.now()
+            for ad, verdict in zip(chunk, verdicts, strict=True):
+                counts[verdict] += 1
+                if verdict == "unknown":
+                    streak += 1
+                    if streak >= IMAGE_SWEEP_UNKNOWN_STREAK:
+                        counts["stopped_early"] = 1
+                        stopped = True
+                        break
+                    continue
+                streak = 0
+                ad.image_checked_at = checked_at
+                ad.image_dead_at = None if verdict == "alive" else (ad.image_dead_at or checked_at)
+                to_update.append(ad)
+            if stopped:
                 break
-            continue
-        streak = 0
-        Ad.objects.filter(pk=ad.pk).update(
-            image_checked_at=timezone.now(),
-            image_dead_at=(None if verdict == "alive"
-                           else Coalesce(F("image_dead_at"), timezone.now())),
-        )
+    if to_update:
+        Ad.objects.bulk_update(to_update, ["image_checked_at", "image_dead_at"], batch_size=200)
     return dict(counts)
 
 
