@@ -272,6 +272,7 @@ export function ModelExplorer() {
 
   return (
     <div className="stack" dir="rtl">
+      <h1 className="sr-only">قیمت خودرو</h1>
       <Card title="قیمت یک خودرو">
         <div className="flex flex-wrap items-center gap-2">
           <div className="min-w-0 flex-1 basis-full sm:max-w-md sm:basis-auto">

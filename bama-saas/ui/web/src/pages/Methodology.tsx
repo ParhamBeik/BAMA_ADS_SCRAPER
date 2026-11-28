@@ -413,6 +413,7 @@ export function Methodology() {
 
   return (
     <div className="stack">
+      <h1 className="sr-only">روش کار</h1>
       <Card title="روش کار">
         <div className="stack">
           <p>
