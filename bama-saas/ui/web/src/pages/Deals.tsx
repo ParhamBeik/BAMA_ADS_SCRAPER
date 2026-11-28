@@ -327,7 +327,6 @@ export function Deals() {
     fuel: filters.get("fuel"),
     body_type: filters.get("body_type"),
     condition: filters.get("condition"),
-    seller_type: filters.get("seller_type"),
   };
 
   const deals = useQuery({

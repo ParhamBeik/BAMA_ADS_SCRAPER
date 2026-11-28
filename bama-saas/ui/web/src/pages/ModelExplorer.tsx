@@ -68,7 +68,7 @@ function PriceSummary({ title, summary, emphasis = false, children }: {
   return (
     <div className="price-answer">
       <div className="row between">
-        <h2 className={emphasis ? "text-lg" : "text-base"}><Fa>{title}</Fa></h2>
+        <h3 className={emphasis ? "text-lg" : "text-base"}><Fa>{title}</Fa></h3>
         {/* Prices the range is built from (extremes left out), so «قیمت» and
             not «آگهی»: the Cars list counts listings and keeps the cheap ones. */}
         <span className="muted">از {num(summary.count)} قیمت</span>
@@ -170,7 +170,7 @@ function CompareCard({ ids, params, onAdd, onRemove, onClose }: {
           return (
             <li key={id} className="compare-row">
               <span className="compare-name">
-                {i > 0 ? <Link to={`/price${qs({ model: id })}`}>
+                {i > 0 ? <Link to={`/price${qs({ ...params, model: id })}`}>
                   <Fa>{data ? `${data.model.brand} ${data.model.name}` : "…"}</Fa>
                 </Link> : <Fa>{data ? `${data.model.brand} ${data.model.name}` : "…"}</Fa>}
               </span>
@@ -272,6 +272,7 @@ export function ModelExplorer() {
 
   return (
     <div className="stack" dir="rtl">
+      <h1 className="sr-only">قیمت خودرو</h1>
       <Card title="قیمت یک خودرو">
         <div className="flex flex-wrap items-center gap-2">
           <div className="min-w-0 flex-1 basis-full sm:max-w-md sm:basis-auto">
@@ -484,8 +485,11 @@ type SortKey = "count" | "name";
  * refetches that brand's full model list, which is not capped at the top 60.
  */
 function ModelBrowser({ onPick }: { onPick: (model: ModelRow) => void }) {
-  const [brand, setBrand] = useState<string | null>(null);
-  const [sort, setSort] = useState<SortKey>("count");
+  const filters = useFilters();
+  const brand = filters.get("brand");
+  const sort = (filters.get("sort") === "name" ? "name" : "count") as SortKey;
+  const setBrand = (next: string | null) => filters.set({ brand: next });
+  const setSort = (next: SortKey) => filters.set({ sort: next === "count" ? null : next });
 
   const top = useQuery({
     queryKey: ["model-search", "", undefined],

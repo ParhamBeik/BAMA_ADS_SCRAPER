@@ -104,7 +104,10 @@ export function TrendPanel({ url }: { url: string }) {
   });
 
   return (
-    <Card title="روند قیمت" action={<WindowPicker defaultDays={DEFAULT_DAYS} />}>
+    <div className="space-y-3">
+      <div className="flex items-center justify-end">
+        <WindowPicker defaultDays={DEFAULT_DAYS} />
+      </div>
       <Async query={trend} shape="chart" empty="هنوز سابقه‌ای برای این دسته ثبت نشده است.">
         {(data) => {
           // The stored index counts from its own start date, so a window opened
@@ -165,7 +168,7 @@ export function TrendPanel({ url }: { url: string }) {
           );
         }}
       </Async>
-    </Card>
+    </div>
   );
 }
 
@@ -177,7 +180,7 @@ export function RetentionPanel({ model, variant }: { model: string; variant?: st
   });
 
   return (
-    <Card title="ارزش بر پایه سال ساخت">
+    <div>
       <Async query={retention} shape="chart">
         {(data) => (
           <>
@@ -216,7 +219,7 @@ export function RetentionPanel({ model, variant }: { model: string; variant?: st
           </>
         )}
       </Async>
-    </Card>
+    </div>
   );
 }
 
@@ -230,7 +233,7 @@ export function SurvivalPanel({
   });
 
   return (
-    <Card title="مدت ماندن در بازار">
+    <div>
       <Async query={survival} shape="chart">
         {(data) => (
           <>
@@ -274,7 +277,7 @@ export function SurvivalPanel({
           </>
         )}
       </Async>
-    </Card>
+    </div>
   );
 }
 

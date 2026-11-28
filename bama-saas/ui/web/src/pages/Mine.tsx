@@ -21,6 +21,7 @@ export function Mine() {
   const section = SECTIONS.find((s) => s.id === filters.get("tab")) ?? SECTIONS[0];
   return (
     <div className="stack">
+      <h1 className="sr-only">حساب و ذخیره‌شده‌های من</h1>
       <Tabs value={section.id}
             onValueChange={(next) => filters.set({ tab: next === "saved" ? null : next })}>
         <TabsList aria-label="بخش‌های من">
