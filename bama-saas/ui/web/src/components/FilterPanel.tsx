@@ -135,7 +135,7 @@ export function MileageField() {
 export const FILTER_KEYS = [
   "brand", "model", "variant", "city", "q", "price_min", "price_max",
   "year_min", "year_max", "listed_days", "mileage_min", "mileage_max", "transmission", "fuel", "color",
-  "body_type", "condition", "seller_type", "confidence",
+  "body_type", "condition", "confidence",
 ];
 
 /** Which controls a screen wants. Both lists apply every filter here; only

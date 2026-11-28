@@ -17,6 +17,8 @@ import { api } from "../api";
 import { Async, Card, Stat, humanError } from "../ui";
 import { num } from "../format";
 import { Button } from "../components/ui/button";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs";
+import { NotifierPanel } from "./Deals";
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from "../components/ui/dialog";
@@ -181,14 +183,21 @@ export function Control() {
   });
 
   return (
-    <div className="stack" dir="ltr">
-      <p className="muted" dir="rtl">
-        بررسی‌های خزنده از FetchRun / PageCoverage / IngestReject؛ شمارش‌ها از
+    <div className="stack" dir="rtl">
+      <h1 className="sr-only">کنترل خزنده</h1>
+      <p className="muted">
+        بررسی‌های خزنده از <code dir="ltr">FetchRun / PageCoverage / IngestReject</code>؛ شمارش‌ها از
         Postgres. رکوردهای منفرد در <a href="/admin/">پنل مدیریت جنگو</a> هستند.
-        نام ستون‌ها در جدول‌های زیر عمداً ترجمه نشده‌اند: این‌ها دقیقاً همان
-        شناسه‌های پایگاه داده‌اند.
       </p>
 
+      <Tabs defaultValue="status">
+        <TabsList aria-label="بخش‌های کنترل">
+          <TabsTrigger value="status">وضعیت و کارها</TabsTrigger>
+          <TabsTrigger value="quality">کیفیت داده</TabsTrigger>
+          <TabsTrigger value="ml">مدل و اعلان‌ها</TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="status" className="stack mt-3">
       <Async query={health}>
         {(data) => {
           const failed = data.crawl.filter((check) => !check.ok);
@@ -245,72 +254,6 @@ export function Control() {
             </div>
           )}
         </Async>
-      </Card>
-
-      <Card title="کیفیت داده و شواهد">
-        <Async query={quality}>
-          {(data) => (
-            <div className="stack">
-              <p className="stat-sub" dir="rtl">
-                هر سطر آگهی یک کد دارد؛ نسخه‌ها و مشاهده‌ها جدا هستند. نرخ آگهی‌های
-                فعال با قیمت نقدی: {data.rates.active_cash_price == null
-                  ? "—" : `${(data.rates.active_cash_price * 100).toFixed(1)}%`}.
-                نشانی عکس، اثبات نسخهٔ ذخیره‌شده نیست.
-              </p>
-              <div className="grid cols-4">
-                <Stat label="در انتظار پذیرش" value={n(data.checks.pending_admission)} />
-                <Stat label="عکس‌های آرشیوشده" value={n(data.checks.verified_photos)} />
-                <Stat label="نسخه‌های نیازمند بازبینی" value={n(data.checks.unreviewed_versions)} />
-              </div>
-              <table className="table inspect-table">
-                <tbody>
-                  {Object.entries(data.checks).map(([name, value]) => (
-                    <tr key={name}><th scope="row"><code>{name}</code></th><td>{n(value)}</td></tr>
-                  ))}
-                </tbody>
-              </table>
-              {data.mixed_model_examples.length > 0 && (
-                <p className="stat-sub" dir="rtl">
-                  مدل‌های دارای چند خانوادهٔ منبع: {data.mixed_model_examples.map(
-                    (model) => `${model.name_fa} (#${model.id}${model.is_confirmed ? "، تأییدشده" : ""})`,
-                  ).join(" · ")}
-                </p>
-              )}
-              {Object.entries(data.affected_examples).map(([reason, codes]) => (
-                <p key={reason} className="stat-sub" dir="rtl">
-                  {reason}: {codes.length ? codes.join(" · ") : "موردی نیست"}
-                </p>
-              ))}
-              <p className="stat-sub" dir="rtl">روند برداشت هفت روز اخیر بر اساس روز و منبع:</p>
-              <table className="table inspect-table">
-                <thead><tr><th>روز</th><th>منبع</th><th>وضعیت</th><th>اجرا</th><th>آگهی</th>
-                  <th>جدید</th><th>به‌روزرسانی</th><th>تغییر قیمت</th></tr></thead>
-                <tbody>{data.runs_by_day_source.map((row, i) => (
-                  <tr key={`${row.day}-${row.source}-${row.status}-${i}`}>
-                    <td>{row.day}</td><td>{row.source}</td><td>{row.status}</td>
-                    <td>{n(row.runs)}</td><td>{n(row.fetched)}</td>
-                    <td>{n(row.created)}</td><td>{n(row.updated)}</td>
-                    <td>{n(row.price_changes)}</td>
-                  </tr>
-                ))}</tbody>
-              </table>
-            </div>
-          )}
-        </Async>
-      </Card>
-
-      <Card title="دفتر پوشش خزنده">
-        <div className="row between wrap">
-          <span>
-            سقف عمق: <code>{n(health.data?.fetch.coverage_depth ?? 0)}</code>
-          </span>
-          <span>
-            شکاف‌ها: <code>{n(health.data?.fetch.coverage_gap_count ?? 0)}</code>
-          </span>
-          <span className="stat-sub">
-            پنجره چرخشی: {health.data?.fetch.coverage_window_hours ?? 24} ساعت
-          </span>
-        </div>
       </Card>
 
       <Card title="اجرای دستی کار">
@@ -441,24 +384,80 @@ export function Control() {
           }}
         </Async>
       </Card>
+        </TabsContent>
+
+        <TabsContent value="quality" className="stack mt-3">
+      <Card title="کیفیت داده و شواهد">
+        <Async query={quality}>
+          {(data) => (
+            <div className="stack">
+              <p className="stat-sub">
+                هر سطر آگهی یک کد دارد؛ نسخه‌ها و مشاهده‌ها جدا هستند. نرخ آگهی‌های
+                فعال با قیمت نقدی: {data.rates.active_cash_price == null
+                  ? "—" : `${(data.rates.active_cash_price * 100).toFixed(1)}%`}.
+                نشانی عکس، اثبات نسخهٔ ذخیره‌شده نیست.
+              </p>
+              <table className="table inspect-table" dir="ltr">
+                <tbody>
+                  {Object.entries(data.checks).map(([name, value]) => (
+                    <tr key={name}><th scope="row"><code>{name}</code></th><td>{n(value)}</td></tr>
+                  ))}
+                </tbody>
+              </table>
+              {data.mixed_model_examples.length > 0 && (
+                <p className="stat-sub">
+                  مدل‌های دارای چند خانوادهٔ منبع: {data.mixed_model_examples.map(
+                    (model) => `${model.name_fa} (#${model.id}${model.is_confirmed ? "، تأییدشده" : ""})`,
+                  ).join(" · ")}
+                </p>
+              )}
+              {Object.entries(data.affected_examples).map(([reason, codes]) => (
+                <p key={reason} className="stat-sub">
+                  {reason}: {codes.length ? codes.join(" · ") : "موردی نیست"}
+                </p>
+              ))}
+              <p className="stat-sub">روند برداشت هفت روز اخیر بر اساس روز و منبع:</p>
+              <table className="table inspect-table">
+                <thead><tr><th>روز</th><th>منبع</th><th>وضعیت</th><th>اجرا</th><th>آگهی</th>
+                  <th>جدید</th><th>به‌روزرسانی</th><th>تغییر قیمت</th></tr></thead>
+                <tbody>{data.runs_by_day_source.map((row, i) => (
+                  <tr key={`${row.day}-${row.source}-${row.status}-${i}`}>
+                    <td>{row.day}</td><td>{row.source}</td><td>{row.status}</td>
+                    <td>{n(row.runs)}</td><td>{n(row.fetched)}</td>
+                    <td>{n(row.created)}</td><td>{n(row.updated)}</td>
+                    <td>{n(row.price_changes)}</td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            </div>
+          )}
+        </Async>
+      </Card>
+
+      <Card title="دفتر پوشش خزنده">
+        <div className="row between wrap">
+          <span>
+            سقف عمق: <code dir="ltr">{n(health.data?.fetch.coverage_depth ?? 0)}</code>
+          </span>
+          <span>
+            شکاف‌ها: <code dir="ltr">{n(health.data?.fetch.coverage_gap_count ?? 0)}</code>
+          </span>
+          <span className="stat-sub">
+            پنجره چرخشی: {health.data?.fetch.coverage_window_hours ?? 24} ساعت
+          </span>
+        </div>
+      </Card>
 
       <Card title="کاتالوگ و پایگاه داده">
         <Async query={health}>
           {(data) => (
             <>
-              <div className="table-wrap">
+              <div className="table-wrap" dir="ltr">
               <table className="table inspect-table">
                 <tbody>
                   <tr><th>ads</th><td>{n(data.catalog.ads)}</td></tr>
-                  <tr><th>active_ads</th><td>{n(data.catalog.active_ads)}</td></tr>
-                  <tr><th>removed_ads</th><td>{n(data.catalog.removed_ads)}</td></tr>
-                  <tr><th>unverified_ads</th><td>{n(data.catalog.unverified_ads)}</td></tr>
                   <tr><th>brands</th><td>{n(data.catalog.brands)}</td></tr>
                   <tr><th>models</th><td>{n(data.catalog.models)}</td></tr>
-                  {/* Linked, because these are a queue: a row minted by
-                      ingestion is an unproven catalog entry and every cohort
-                      keyed on it is unproven with it. The count alone gave no
-                      way to act on them. */}
                   <tr>
                     <th>unconfirmed_brands</th>
                     <td>
@@ -476,14 +475,12 @@ export function Control() {
                     </td>
                   </tr>
                   <tr><th>rejects_24h</th><td>{n(data.catalog.rejects_24h)}</td></tr>
-                  <tr><th>database size</th><td>{bytes(data.database.size_bytes)}</td></tr>
-                  <tr><th>db_connections</th><td>{n(data.database.connections)}</td></tr>
                   <tr><th>migrations_applied</th><td>{n(data.database.migrations_applied)}</td></tr>
                 </tbody>
               </table>
               </div>
               {data.catalog.reject_rules_24h?.length > 0 && (
-                <div className="table-wrap">
+                <div className="table-wrap" dir="ltr">
                 <table className="table inspect-table">
                   <thead><tr><th>reject rule (24h)</th><th>n</th></tr></thead>
                   <tbody>
@@ -501,9 +498,16 @@ export function Control() {
           )}
         </Async>
       </Card>
+        </TabsContent>
 
-      {mlEnabled && <MlHealth />}
-      {mlEnabled && <ReviewQueue />}
+        <TabsContent value="ml" className="stack mt-3">
+          <Card title="اعلان تلگرام">
+            <NotifierPanel />
+          </Card>
+          {mlEnabled && <MlHealth />}
+          {mlEnabled && <ReviewQueue />}
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }
@@ -553,7 +557,7 @@ function MlHealth() {
   });
 
   return (
-    <Card title="ml">
+    <Card title="وضعیت مدل یادگیرنده">
       <Async query={ml}>
         {(data) => {
           if (!data.available) {
@@ -680,7 +684,7 @@ function ReviewQueue() {
   });
 
   return (
-    <Card title="review queue">
+    <Card title="صف بازبینی مدل">
       <Async query={queue}>
         {(data) => {
           if (!data.results?.length) {

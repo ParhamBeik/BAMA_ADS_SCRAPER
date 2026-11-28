@@ -63,7 +63,7 @@ const THEME_OPTIONS: { value: ThemeChoice; label: string; Icon: typeof Sun }[] =
   { value: "dark", label: "پوسته تیره", Icon: Moon },
 ];
 
-function ThemeToggle() {
+function ThemeToggle({ alwaysShow = false }: { alwaysShow?: boolean }) {
   const { choice, setChoice } = useTheme();
   return (
     <ToggleGroup
@@ -76,7 +76,7 @@ function ThemeToggle() {
       variant="outline"
       size="sm"
       aria-label="پوسته"
-      className="hidden sm:flex"
+      className={alwaysShow ? "flex" : "hidden sm:flex"}
     >
       {THEME_OPTIONS.map(({ value, label, Icon }) => (
         <ToggleGroupItem key={value} value={value} aria-label={label} title={label}>
@@ -138,10 +138,13 @@ function AccountMenu() {
 /** Brand mark and wordmark, shared by the app header and the signed-out one. */
 function Brand() {
   return (
-    <span className="text-accent-foreground flex flex-none items-center gap-2 font-extrabold tracking-tight">
+    <NavLink
+      to="/"
+      className="text-accent-foreground flex flex-none items-center gap-2 font-extrabold tracking-tight hover:opacity-85"
+    >
       <BrandMark size={22} />
       <span className="text-[15px]">بازار خودرو باما</span>
-    </span>
+    </NavLink>
   );
 }
 
@@ -245,10 +248,25 @@ export function MobileNav() {
  *
  * The API is gated end to end, so there is nothing else to navigate to yet.
  */
-export function AuthHeader({ to, label }: { to: string; label: string }) {
+export function AuthHeader({
+  to,
+  label,
+  extraTo,
+  extraLabel,
+}: {
+  to: string;
+  label: string;
+  extraTo?: string;
+  extraLabel?: string;
+}) {
   return (
     <div className="absolute inset-x-0 top-0 z-30 flex justify-end gap-2 p-4">
-      <ThemeToggle />
+      <ThemeToggle alwaysShow />
+      {extraTo && extraLabel && (
+        <Button asChild variant="ghost" size="sm">
+          <NavLink to={extraTo}>{extraLabel}</NavLink>
+        </Button>
+      )}
       <Button asChild variant="outline" size="sm">
         <NavLink to={to}>{label}</NavLink>
       </Button>
