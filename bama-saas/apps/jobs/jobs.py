@@ -535,10 +535,19 @@ def warm_pulse() -> dict:
     answers = list(pulse.default_answers())
     answers.append(("overview", views._overview_payload))
     for days in (30, 90):
-        k = cache_key("market:index", {"scope": MarketIndex.Scope.MARKET, "scope_id": None, "days": days})
-        answers.append((k, lambda d=days: views._market_index_payload(MarketIndex.Scope.MARKET, None, d)))
+        k = cache_key(
+            "market:index",
+            {"scope": MarketIndex.Scope.MARKET, "scope_id": None, "days": days},
+        )
+        answers.append((
+            k,
+            lambda d=days: views._market_index_payload(MarketIndex.Scope.MARKET, None, d),
+        ))
 
-    top_model_ids = [row["id"] for row in sorted(models_list, key=lambda r: r.get("ad_count", 0), reverse=True)[:50]]
+    top_model_ids = [
+        row["id"]
+        for row in sorted(models_list, key=lambda r: r.get("ad_count", 0), reverse=True)[:50]
+    ]
     for mid in top_model_ids:
         answers.append((
             cache_key("research:depreciation", {"model_id": mid, "variant": None}),
@@ -552,11 +561,16 @@ def warm_pulse() -> dict:
     warmed = refresh_answers(answers, pulse.PULSE_CACHE_SECONDS)
     pricing.deal_window()
     for mid in top_model_ids[:20]:
-        ekey = cache_key("explore", {"model_id": mid, "variant": None, "year_min": None,
-                                     "year_max": None, "mileage_min": None, "mileage_max": None,
-                                     "transmission": None, "body_type": None, "fuel": None, "city": None})
+        ekey = cache_key(
+            "explore",
+            {
+                "model_id": mid, "variant": None, "year_min": None,
+                "year_max": None, "mileage_min": None, "mileage_max": None,
+                "transmission": None, "body_type": None, "fuel": None, "city": None,
+            },
+        )
         if cache.get(ekey) is None:
-            cache.set(ekey, explorer.explore(mid), views.EXPLORE_CACHE_SECONDS)
+            cache.set(ekey, explorer.model_exploration(mid), views.EXPLORE_CACHE_SECONDS)
     return {"answers": warmed, "top_models": len(top_model_ids)}
 
 
