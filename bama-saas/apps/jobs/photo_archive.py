@@ -90,7 +90,12 @@ def _archive_bytes(kind: str, body: bytes) -> ArchivedImage | None:
                     os.unlink(tmp.name)
     asset, _ = ArchivedImage.objects.get_or_create(
         sha256=digest,
-        defaults={"relative_path": relative, "content_type": kind, "byte_size": len(body)},
+        defaults={
+            "relative_path": relative,
+            "content_type": kind,
+            "byte_size": len(body),
+            "dhash": compute_dhash(body),
+        },
     )
     return asset
 
@@ -206,3 +211,59 @@ def archive_pending(*, limit: int = 500, budget_s: float = 240) -> dict:
             counts["budget_stopped"] = 1
             break
     return counts
+
+
+def compute_dhash(body: bytes) -> str:
+    """64-bit horizontal difference hash (16 hex chars), or '' on decode error."""
+    try:
+        from io import BytesIO
+
+        from PIL import Image
+
+        with Image.open(BytesIO(body)) as im:
+            gray = im.convert("L").resize((9, 8), Image.Resampling.LANCZOS)
+            px = list(gray.getdata())
+    except Exception:
+        return ""
+    bits = 0
+    for row in range(8):
+        base = row * 9
+        for col in range(8):
+            bits = (bits << 1) | (1 if px[base + col] > px[base + col + 1] else 0)
+    return f"{bits:016x}"
+
+
+def dhash_hamming(a: str, b: str) -> int:
+    """Hamming distance between two 16-char hex dhashes (64 on invalid input)."""
+    if len(a) != 16 or len(b) != 16:
+        return 64
+    try:
+        return (int(a, 16) ^ int(b, 16)).bit_count()
+    except ValueError:
+        return 64
+
+
+def backfill_dhash(*, batch_size: int = 2000) -> dict:
+    """Compute perceptual dhashes for archived images that do not have one yet."""
+    root = Path(settings.PHOTO_ARCHIVE_ROOT)
+    batch = list(ArchivedImage.objects.filter(dhash="").order_by("archived_at")[:batch_size])
+    if not batch:
+        return {"scanned": 0, "hashed": 0, "unreadable": 0}
+    hashed = 0
+    unreadable = 0
+    for asset in batch:
+        path = root / asset.relative_path
+        digest = ""
+        if path.is_file():
+            try:
+                digest = compute_dhash(path.read_bytes())
+            except OSError:
+                digest = ""
+        if len(digest) == 16:
+            asset.dhash = digest
+            hashed += 1
+        else:
+            asset.dhash = "unreadable"
+            unreadable += 1
+    ArchivedImage.objects.bulk_update(batch, ["dhash"], batch_size=500)
+    return {"scanned": len(batch), "hashed": hashed, "unreadable": unreadable}

@@ -314,15 +314,52 @@ def train_price() -> dict:
                               dtype=np.float64)) - valid_offset
     actual = [float(r["current_price"]) for r in holdout]
 
+    # 3-fold expanding-window time-series CV over (num_leaves, min_child_samples)
+    # on the median quantile to pick the best tree complexity before fitting all
+    # three quantiles on the full fit split.
+    best_leaves, best_min_child = 31, 40
+    cv_grid = ((31, 40), (31, 20), (63, 40), (63, 20))
+    n_fit = len(fit_rows)
+    if n_fit >= 600:
+        folds = [
+            (int(n_fit * 0.50), int(n_fit * 0.67)),
+            (int(n_fit * 0.67), int(n_fit * 0.83)),
+            (int(n_fit * 0.83), n_fit),
+        ]
+        best_cv_loss = float("inf")
+        for n_leaves, min_child in cv_grid:
+            fold_losses = []
+            for tr_end, va_end in folds:
+                if tr_end < 100 or va_end - tr_end < 40:
+                    continue
+                cv_model = lgb.LGBMRegressor(
+                    objective="quantile", alpha=0.5,
+                    n_estimators=1200, learning_rate=0.03, num_leaves=n_leaves,
+                    min_child_samples=min_child, subsample=0.9, subsample_freq=1,
+                    colsample_bytree=0.8, reg_lambda=1.0, verbose=-1, n_jobs=4,
+                )
+                cv_model.fit(
+                    x_fit[:tr_end], y_fit[:tr_end],
+                    categorical_feature=spec.categorical_indices,
+                    eval_X=x_fit[tr_end:va_end], eval_y=y_fit[tr_end:va_end],
+                    eval_metric="quantile",
+                    callbacks=[lgb.early_stopping(EARLY_STOPPING_ROUNDS, verbose=False)],
+                )
+                err = y_fit[tr_end:va_end] - cv_model.predict(x_fit[tr_end:va_end])
+                fold_losses.append(float(np.mean(np.maximum(0.5 * err, -0.5 * err))))
+            if fold_losses:
+                mean_loss = sum(fold_losses) / len(fold_losses)
+                if mean_loss < best_cv_loss:
+                    best_cv_loss = mean_loss
+                    best_leaves, best_min_child = n_leaves, min_child
+
     boosters, preds, rounds = {}, {}, {}
     for alpha in QUANTILES:
         model = lgb.LGBMRegressor(
             objective="quantile", alpha=alpha,
-            n_estimators=600, learning_rate=0.05, num_leaves=31,
-            # Raised from 20: a leaf holding a handful of cars is a leaf that
-            # has found a dealer, not a price level.
-            min_child_samples=40, subsample=0.9, subsample_freq=1,
-            colsample_bytree=0.8, reg_lambda=1.0, verbose=-1, n_jobs=2,
+            n_estimators=1200, learning_rate=0.03, num_leaves=best_leaves,
+            min_child_samples=best_min_child, subsample=0.9, subsample_freq=1,
+            colsample_bytree=0.8, reg_lambda=1.0, verbose=-1, n_jobs=4,
         )
         model.fit(
             x_fit, y_fit, categorical_feature=spec.categorical_indices,

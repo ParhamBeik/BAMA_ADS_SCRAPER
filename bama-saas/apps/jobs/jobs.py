@@ -252,14 +252,24 @@ def mark_inactive(*, days: int | None = None,
 REPOST_WINDOW_DAYS = 30
 
 
+def photo_dedup(*, batch_size: int = 2000) -> dict:
+    """Compute perceptual dhashes on archived images to catch dealer reposts."""
+    from apps.jobs import photo_archive
+
+    res = photo_archive.backfill_dhash(batch_size=batch_size)
+    return {**res, "detail": f"hashed {res['hashed']}/{res['scanned']} archived photos"}
+
+
 @transaction.atomic
 def link_reposts(*, window_days: int = REPOST_WINDOW_DAYS) -> dict:
     """Point newly-seen ads at the delisted ad they appear to be a relist of."""
+    from apps.core.models import AdVersionPhoto
+    from apps.jobs.photo_archive import dhash_hamming
+
     since = timezone.now() - timedelta(days=window_days)
     candidates = list(
         Ad.objects.filter(first_seen_at__gte=since, reposted_from__isnull=True)
-        .exclude(listing_fingerprint="")
-        .values_list("code", "listing_fingerprint", "first_seen_at")
+        .values_list("code", "listing_fingerprint", "first_seen_at", "model_id", "year")
     )
     if not candidates:
         return {"linked": 0, "detail": "no unlinked ads first seen in the window"}
@@ -268,24 +278,28 @@ def link_reposts(*, window_days: int = REPOST_WINDOW_DAYS) -> dict:
     # a per-candidate query would be thousands of round trips on a hot path.
     # Newest-departed first, so the first match in the scan below is the closest
     # predecessor and the loop can stop there.
+    fps = {fp for _, fp, _, _, _ in candidates if fp}
     prior = defaultdict(list)
-    for code, fp, last_seen in (
-        Ad.objects.filter(listing_fingerprint__in={fp for _, fp, _ in candidates},
-                          status=Ad.Status.REMOVED,
-                          # Bounded on BOTH sides. Windowing only the candidates
-                          # left the predecessor search running over all history,
-                          # so a listing removed two years ago could be called
-                          # the origin of an ad posted today purely because the
-                          # spec matched — which is a different car, not a
-                          # repost, and REPOST_WINDOW_DAYS says so.
-                          last_seen_at__gte=since)
-        .order_by("-last_seen_at")
-        .values_list("code", "listing_fingerprint", "last_seen_at")
-    ):
-        prior[fp].append((code, last_seen))
+    if fps:
+        for code, fp, last_seen in (
+            Ad.objects.filter(listing_fingerprint__in=fps,
+                              status=Ad.Status.REMOVED,
+                              # Bounded on BOTH sides. Windowing only the candidates
+                              # left the predecessor search running over all history,
+                              # so a listing removed two years ago could be called
+                              # the origin of an ad posted today purely because the
+                              # spec matched — which is a different car, not a
+                              # repost, and REPOST_WINDOW_DAYS says so.
+                              last_seen_at__gte=since)
+            .order_by("-last_seen_at")
+            .values_list("code", "listing_fingerprint", "last_seen_at")
+        ):
+            prior[fp].append((code, last_seen))
 
-    linked, predecessors = [], []
-    for code, fp, first_seen in candidates:
+    linked, predecessors, matched_codes = [], [], set()
+    for code, fp, first_seen, _, _ in candidates:
+        if not fp:
+            continue
         # `last_seen <= first_seen` is what stops two cars from being fused: a
         # predecessor still live alongside this ad is a different car with the
         # same spec, not the same one relisted.
@@ -296,6 +310,66 @@ def link_reposts(*, window_days: int = REPOST_WINDOW_DAYS) -> dict:
             continue
         linked.append(Ad(code=code, reposted_from_id=match))
         predecessors.append(match)
+        matched_codes.add(code)
+
+    # Second pass: match remaining unlinked candidates by primary photo dhash
+    # within the same (model_id, year) to catch dealers who slightly resize/re-save.
+    remaining = [
+        (c, fs, mid, yr)
+        for c, _, fs, mid, yr in candidates
+        if c not in matched_codes and mid and yr
+    ]
+    if remaining:
+        cand_dhash = dict(
+            AdVersionPhoto.objects.filter(
+                position=0,
+                state=AdVersionPhoto.State.VERIFIED,
+                version_id=F("version__ad__current_version_id"),
+                version__ad_id__in=[c for c, _, _, _ in remaining],
+            )
+            .exclude(asset__dhash__in=("", "unreadable"))
+            .values_list("version__ad_id", "asset__dhash")
+        )
+        if cand_dhash:
+            model_ids = {mid for c, _, mid, _ in remaining if c in cand_dhash}
+            photo_prior = defaultdict(list)
+            for p_code, p_mid, p_yr, p_seen, p_dh in (
+                AdVersionPhoto.objects.filter(
+                    position=0,
+                    state=AdVersionPhoto.State.VERIFIED,
+                    version_id=F("version__ad__current_version_id"),
+                    version__ad__status=Ad.Status.REMOVED,
+                    version__ad__last_seen_at__gte=since,
+                    version__ad__model_id__in=model_ids,
+                )
+                .exclude(asset__dhash__in=("", "unreadable"))
+                .order_by("-version__ad__last_seen_at")
+                .values_list(
+                    "version__ad_id",
+                    "version__ad__model_id",
+                    "version__ad__year",
+                    "version__ad__last_seen_at",
+                    "asset__dhash",
+                )
+            ):
+                if len(p_dh) == 16:
+                    photo_prior[(p_mid, p_yr)].append((p_code, p_seen, p_dh))
+
+            for code, first_seen, mid, yr in remaining:
+                dh = cand_dhash.get(code, "")
+                if len(dh) != 16:
+                    continue
+                match = next(
+                    (
+                        p_code
+                        for p_code, p_seen, p_dh in photo_prior[(mid, yr)]
+                        if p_code != code and p_seen <= first_seen and dhash_hamming(dh, p_dh) <= 4
+                    ),
+                    None,
+                )
+                if match is not None:
+                    linked.append(Ad(code=code, reposted_from_id=match))
+                    predecessors.append(match)
 
     if linked:
         Ad.objects.bulk_update(linked, ["reposted_from"], batch_size=500)

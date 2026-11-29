@@ -618,6 +618,7 @@ class ArchivedImage(models.Model):
     relative_path = models.CharField(max_length=160, unique=True)
     content_type = models.CharField(max_length=32)
     byte_size = models.PositiveIntegerField()
+    dhash = models.CharField(max_length=16, blank=True, default="", db_index=True)
     archived_at = models.DateTimeField(default=timezone.now)
     backed_up_at = models.DateTimeField(null=True, blank=True)
 
