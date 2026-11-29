@@ -17,6 +17,7 @@ import hashlib
 from datetime import timedelta
 from typing import Literal
 
+from django.conf import settings
 from django.core.cache import cache
 from django.utils import timezone
 from rest_framework.response import Response
