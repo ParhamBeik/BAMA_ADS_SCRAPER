@@ -254,6 +254,7 @@ services:
         PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
     container_name: bama-worker
     mem_limit: 768m
+    cpu_shares: 128
     restart: unless-stopped
     logging: *logging
     environment:
@@ -283,6 +284,7 @@ services:
         PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
     container_name: bama-ml
     profiles: [ml]
+    cpu_shares: 128
     restart: unless-stopped
     logging: *logging
     environment: *django-env
@@ -292,7 +294,7 @@ services:
     command: sh deploy/train.sh
     deploy:
       resources:
-        limits: { cpus: "${ML_CPUS:-1.5}", memory: "${ML_MEMORY:-1500m}" }
+        limits: { memory: "${ML_MEMORY:-1500m}" }
     networks: [internal]
 
 volumes:
