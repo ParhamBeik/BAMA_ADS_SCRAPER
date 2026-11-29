@@ -27,8 +27,8 @@ class Migration(migrations.Migration):
         migrations.AddIndex(
             model_name="dailyinventorysnapshot",
             index=models.Index(
-                fields=["model", "date"],
-                name="snap_model_date_idx",
+                fields=["date", "model"],
+                name="snap_dt_model_idx",
             ),
         ),
     ]
