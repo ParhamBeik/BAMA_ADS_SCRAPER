@@ -314,7 +314,11 @@ def link_reposts(*, window_days: int = REPOST_WINDOW_DAYS) -> dict:
 
     # Second pass: match remaining unlinked candidates by primary photo dhash
     # within the same (model_id, year) to catch dealers who slightly resize/re-save.
-    remaining = [(c, fs, mid, yr) for c, _, fs, mid, yr in candidates if c not in matched_codes and mid and yr]
+    remaining = [
+        (c, fs, mid, yr)
+        for c, _, fs, mid, yr in candidates
+        if c not in matched_codes and mid and yr
+    ]
     if remaining:
         cand_dhash = dict(
             AdVersionPhoto.objects.filter(
