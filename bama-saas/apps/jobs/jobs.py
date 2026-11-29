@@ -521,19 +521,43 @@ def market_index() -> dict:
 
 
 def warm_pulse() -> dict:
-    """Precompute the home page's answers so no visitor waits on a miss.
-
-    Runs after ``market_index``: movers, turnover, arrivals and the market read
-    are all arithmetic over what the warm tick just wrote.
-    """
-    from apps.core import pulse, views
-    from apps.core.api import refresh_answers
+    """Precompute the home page's answers and hot research tabs so visitors hit Redis."""
+    from apps.core import explorer, pricing, pulse, views
+    from apps.core.api import cache_key, refresh_answers
+    from apps.core.models import MarketIndex
 
     # The pickers' lists too: a cold miss on brands took 5.6 s (2026-10-29).
     cache.set("catalog:brands", views.brand_rows(), views.CATALOG_CACHE_SECONDS)
     cache.set("catalog:cities", views.city_rows(), views.CATALOG_CACHE_SECONDS)
-    cache.set(views.models_cache_key(), views.browse_models(), views.CATALOG_CACHE_SECONDS)
-    return {"answers": refresh_answers(pulse.default_answers(), pulse.PULSE_CACHE_SECONDS)}
+    models_list = views.browse_models()
+    cache.set(views.models_cache_key(), models_list, views.CATALOG_CACHE_SECONDS)
+
+    answers = list(pulse.default_answers())
+    answers.append(("overview", views._overview_payload))
+    for days in (30, 90):
+        k = cache_key("market:index", {"scope": MarketIndex.Scope.MARKET, "scope_id": None, "days": days})
+        answers.append((k, lambda d=days: views._market_index_payload(MarketIndex.Scope.MARKET, None, d)))
+
+    top_model_ids = [row["id"] for row in sorted(models_list, key=lambda r: r.get("ad_count", 0), reverse=True)[:50]]
+    for mid in top_model_ids:
+        answers.append((
+            cache_key("research:depreciation", {"model_id": mid, "variant": None}),
+            lambda m=mid: research.depreciation_curve(m, variant_id=None),
+        ))
+        answers.append((
+            cache_key("research:liquidity", {"model_id": mid, "variant": None, "year": None}),
+            lambda m=mid: research.survival(model_id=m, variant_id=None, year_jalali=None),
+        ))
+
+    warmed = refresh_answers(answers, pulse.PULSE_CACHE_SECONDS)
+    pricing.deal_window()
+    for mid in top_model_ids[:20]:
+        ekey = cache_key("explore", {"model_id": mid, "variant": None, "year_min": None,
+                                     "year_max": None, "mileage_min": None, "mileage_max": None,
+                                     "transmission": None, "body_type": None, "fuel": None, "city": None})
+        if cache.get(ekey) is None:
+            cache.set(ekey, explorer.explore(mid), views.EXPLORE_CACHE_SECONDS)
+    return {"answers": warmed, "top_models": len(top_model_ids)}
 
 
 # ---------------------------------------------------------------------------
