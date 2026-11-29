@@ -91,7 +91,7 @@ EXPLORE_MILEAGE_BANDS = frozenset({
     (1, 100_000), (100_001, None),
 })
 # Five counts over every listable ad plus coverage; it moves a few ads a tick.
-OVERVIEW_CACHE_SECONDS = 300
+OVERVIEW_CACHE_SECONDS = 1800
 
 
 
@@ -946,6 +946,35 @@ def _series_sample(series: list[dict]) -> dict:
     }
 
 
+def _market_index_payload(scope: str, scope_id: str | None, requested_days: int) -> dict:
+    series = research.read_index(scope, scope_id, days=requested_days)
+    latest = series[-1] if series else None
+    return {
+        "scope": scope,
+        "scope_id": scope_id,
+        "base_value": research.BASE_VALUE,
+        "latest_index": latest["index_value"] if latest else None,
+        # Total move across the window, which is what a reader wants ("prices
+        # are up 3% this month"), not the raw index level.
+        "change_pct": (
+            round((latest["index_value"] / series[0]["index_value"] - 1) * 100, 2)
+            if latest and series[0]["index_value"] else None
+        ),
+        # The real window, clamped to what exists. A caller asking for 90 days
+        # against 29 days of history used to get a short series with nothing
+        # saying it was short, and the screen went on calling it "90 days".
+        "window": {
+            "requested_days": requested_days,
+            "days": len(series),
+            "clamped": len(series) < requested_days,
+            "first_date": series[0]["date"] if series else None,
+            "last_date": latest["date"] if latest else None,
+        },
+        "sample": _series_sample(series),
+        "series": series,
+    }
+
+
 @api_view(["GET"])
 def market_index(request):
     """Composition-controlled price index (base 100).
@@ -970,32 +999,12 @@ def market_index(request):
         return Response({"detail": "days must be an integer"},
                         status=status.HTTP_400_BAD_REQUEST)
 
-    series = research.read_index(scope, scope_id, days=requested_days)
-    latest = series[-1] if series else None
-    return envelope({
-        "scope": scope,
-        "scope_id": scope_id,
-        "base_value": research.BASE_VALUE,
-        "latest_index": latest["index_value"] if latest else None,
-        # Total move across the window, which is what a reader wants ("prices
-        # are up 3% this month"), not the raw index level.
-        "change_pct": (
-            round((latest["index_value"] / series[0]["index_value"] - 1) * 100, 2)
-            if latest and series[0]["index_value"] else None
-        ),
-        # The real window, clamped to what exists. A caller asking for 90 days
-        # against 29 days of history used to get a short series with nothing
-        # saying it was short, and the screen went on calling it "90 days".
-        "window": {
-            "requested_days": requested_days,
-            "days": len(series),
-            "clamped": len(series) < requested_days,
-            "first_date": series[0]["date"] if series else None,
-            "last_date": latest["date"] if latest else None,
-        },
-        "sample": _series_sample(series),
-        "series": series,
-    })
+    key = cache_key("market:index", {"scope": scope, "scope_id": scope_id, "days": requested_days})
+    payload, coverage = cached_answer(
+        key, OVERVIEW_CACHE_SECONDS,
+        lambda: _market_index_payload(scope, scope_id, requested_days),
+    )
+    return envelope(payload, coverage=coverage)
 
 
 # ---------------------------------------------------------------------------
@@ -1291,9 +1300,12 @@ def liquidity_view(request, model_id: int):
         year = _year(request.query_params, "year")
     except ValueError as exc:
         return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
-    return envelope(research.survival(
-        model_id=model_id, variant_id=variant, year_jalali=year,
-    ))
+    key = cache_key("research:liquidity", {"model_id": model_id, "variant": variant, "year": year})
+    payload, coverage = cached_answer(
+        key, OVERVIEW_CACHE_SECONDS,
+        lambda: research.survival(model_id=model_id, variant_id=variant, year_jalali=year),
+    )
+    return envelope(payload, coverage=coverage)
 
 
 @api_view(["GET"])
@@ -1325,42 +1337,34 @@ def depreciation_view(request, model_id: int):
         variant = _opt(request.query_params, "variant", int)
     except ValueError as exc:
         return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
-    return envelope(research.depreciation_curve(model_id, variant_id=variant))
+    key = cache_key("research:depreciation", {"model_id": model_id, "variant": variant})
+    payload, coverage = cached_answer(
+        key, OVERVIEW_CACHE_SECONDS,
+        lambda: research.depreciation_curve(model_id, variant_id=variant),
+    )
+    return envelope(payload, coverage=coverage)
+
+
+def _overview_payload() -> dict:
+    active = without_high_outliers(pricing.scorable_rows())
+    excluded = without_high_outliers(
+        verified(Ad.objects).filter(status=Ad.Status.ACTIVE, price_basis_unclear=True)
+    )
+    return {
+        "active_listings": active.count(),
+        "instalment_listings": excluded.count(),
+        "brands": active.values("brand_id").distinct().count(),
+        "models": active.values("model_id").distinct().count(),
+        "top_brands": list(
+            active.values("brand__name_fa").annotate(n=Count("code")).order_by("-n")[:10]
+        ),
+    }
 
 
 @api_view(["GET"])
 def overview_view(request):
-    """Market summary: size, freshness and how much is verifiable.
-
-    Literally the Explorer's queryset, not a description of it. The previous
-    version filtered only on ACTIVE, so the front page's "23,028 active
-    listings" counted rows the Explorer's own footer put at 22,997 and the deal
-    board at 22,170 — three numbers for one market, on three screens of the same
-    app.
-
-    ``priced_listings`` is gone with it. It was `active.filter(price > 0)` over a
-    population that was already priced, so it could only ever equal
-    `active_listings`, and it did: 23,028 printed twice, once as a caption on
-    itself. ``instalment_listings`` answers the question that tile was reaching
-    for — how many listings are excluded because their price is a down payment
-    — and is a number that can differ from the one above it.
-    """
-    def produce():
-        active = without_high_outliers(pricing.scorable_rows())
-        excluded = without_high_outliers(
-            verified(Ad.objects).filter(status=Ad.Status.ACTIVE, price_basis_unclear=True)
-        )
-        return {
-            "active_listings": active.count(),
-            "instalment_listings": excluded.count(),
-            "brands": active.values("brand_id").distinct().count(),
-            "models": active.values("model_id").distinct().count(),
-            "top_brands": list(
-                active.values("brand__name_fa").annotate(n=Count("code")).order_by("-n")[:10]
-            ),
-        }
-
-    payload, coverage = cached_answer("overview", OVERVIEW_CACHE_SECONDS, produce)
+    """Market summary: size, freshness and how much is verifiable."""
+    payload, coverage = cached_answer("overview", OVERVIEW_CACHE_SECONDS, _overview_payload)
     return envelope(payload, coverage=coverage)
 
 
