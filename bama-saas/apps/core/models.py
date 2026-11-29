@@ -876,10 +876,8 @@ class DailyInventorySnapshot(models.Model):
             ),
         ]
         indexes = [
-            models.Index(fields=("date", "model"), name="snap_dt_model_idx"),
-        ]
-        indexes = [
             models.Index(fields=("model", "date"), name="snap_model_date_idx"),
+            models.Index(fields=("date", "model"), name="snap_dt_model_idx"),
             models.Index(fields=("model", "variant", "year_jalali", "date"),
                          name="snap_cohort_date_idx"),
         ]
