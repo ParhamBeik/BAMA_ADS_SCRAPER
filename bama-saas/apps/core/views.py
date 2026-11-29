@@ -901,7 +901,8 @@ def deal_scores(request):
         # never waits out the old one's TTL.
         key = cache_key("deals:board", {"band": band, "limit": limit, "offset": offset,
                                         "window": sorted(window.items())})
-        return envelope(cached(key, DEAL_BOARD_CACHE_SECONDS, produce))
+        payload, cov = cached_answer(key, DEAL_BOARD_CACHE_SECONDS, produce)
+        return envelope(payload, coverage=cov)
     return envelope(produce())
 
 
