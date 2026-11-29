@@ -383,6 +383,18 @@ class Ad(models.Model):
                 fields=("status", "publish_at"), name="ad_scorable_idx",
                 condition=Q(current_price__gt=0, is_verified=True, price_basis_unclear=False),
             ),
+            models.Index(
+                fields=("status", "publish_at"),
+                name="ad_scorable_clean_idx",
+                condition=Q(
+                    status="active",
+                    current_price__gt=10_000_000,
+                    is_verified=True,
+                    price_basis_unclear=False,
+                    image_dead_at__isnull=True,
+                    has_high_outlier=False,
+                ),
+            ),
         ]
 
     def save(self, *args, **kwargs):
@@ -862,6 +874,9 @@ class DailyInventorySnapshot(models.Model):
                 fields=("model", "variant", "year_jalali", "date"),
                 name="uq_snapshot_market_date",
             ),
+        ]
+        indexes = [
+            models.Index(fields=("model", "date"), name="snap_model_date_idx"),
         ]
         indexes = [
             models.Index(fields=("model", "date"), name="snap_model_date_idx"),
