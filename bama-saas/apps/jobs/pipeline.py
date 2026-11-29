@@ -58,6 +58,7 @@ JOBS: dict[str, Callable[..., dict]] = {
     "coverage": jobs.coverage,
     "backfill_images": jobs.backfill_images,
     "image_sweep": jobs.image_sweep,
+    "photo_dedup": jobs.photo_dedup,
     "prune": jobs.prune,
     "health": health.health,
     "probe_depth": jobs.probe_depth,
@@ -81,7 +82,7 @@ JOBS: dict[str, Callable[..., dict]] = {
 STEP_ORDER = ("fetch", "photo_archive", "mark_inactive", "link_reposts", "episodes", "snapshot",
               "market_index", "warm_pulse", "deal_scores", "ml_train", "ml_score", "probe_sold",
               "notify", "alerts", "alerts_send", "coverage", "backfill_images",
-              "image_sweep", "prune", "health")
+              "image_sweep", "photo_dedup", "prune", "health")
 
 CADENCES = {
     "hot": ("fetch", "photo_archive", "mark_inactive", "deal_scores", "ml_score", "probe_sold",
@@ -92,7 +93,7 @@ CADENCES = {
     # It is the job that tells a human something is wrong; running it four times
     # a day was making detection latency the largest term in every incident.
     "warm": ("link_reposts", "episodes", "snapshot", "market_index", "warm_pulse", "image_sweep",
-             "health"),
+             "photo_dedup", "health"),
     "coverage": ("coverage",),
     # Training is its own cadence and its own container. It is the one step here
     # that is CPU-bound for minutes rather than seconds, and running it inside
