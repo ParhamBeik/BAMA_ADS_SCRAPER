@@ -112,11 +112,11 @@ services:
     # Docker's default /dev/shm is 64 MB; parallel hash joins over large tables
     # failed with "could not resize shared memory segment" (photo_archive, 2026-10-02).
     shm_size: 256mb
-    mem_limit: 1228m
+    mem_limit: 1792m
     logging: *logging
     command: >
-      postgres -c shared_buffers=384MB
-               -c effective_cache_size=896MB
+      postgres -c shared_buffers=768MB
+               -c effective_cache_size=1408MB
                -c wal_compression=on
                -c checkpoint_timeout=15min
                -c max_wal_size=2GB

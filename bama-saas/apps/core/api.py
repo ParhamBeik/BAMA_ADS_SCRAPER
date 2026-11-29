@@ -30,8 +30,10 @@ METHODOLOGY_VERSION = 2
 
 # A sweep older than this means the picture is stale enough to say so.
 FRESH_WITHIN = timedelta(hours=13)
+_COVERAGE_CACHE_KEY = "ops:coverage:v1"
 
-def _coverage() -> dict:
+
+def _compute_coverage() -> dict:
     """How much of the market the answers are actually based on.
 
     Judged on accumulated ``PageCoverage`` over the window rather than on one run
@@ -71,6 +73,13 @@ def _coverage() -> dict:
         # the same fact the worker acts on.
         "removal_detection_paused": not swept,
     }
+
+
+def _coverage() -> dict:
+    ttl = getattr(settings, "COVERAGE_CACHE_SECONDS", 60)
+    if ttl <= 0:
+        return _compute_coverage()
+    return cached(_COVERAGE_CACHE_KEY, ttl, _compute_coverage)
 
 
 def envelope(payload: dict, *, coverage: dict | Literal[False] | None = None,
