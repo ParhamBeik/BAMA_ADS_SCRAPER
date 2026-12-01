@@ -252,6 +252,48 @@ def mark_inactive(*, days: int | None = None,
 REPOST_WINDOW_DAYS = 30
 
 
+def price_drop_alert(
+    *, discount_ratio: float = 0.85, max_anomaly: float = 0.35, limit: int = 50
+) -> dict:
+    """Cache clean non-dealer ads priced >=15% below ML p50 fair value."""
+    from django.core.cache import cache
+
+    from apps.ml.models import AdPrediction
+
+    preds = (
+        AdPrediction.objects.select_related("ad", "ad__model", "ad__city")
+        .filter(
+            ad__status=Ad.Status.ACTIVE,
+            ad__dealer__isnull=True,
+            ad__is_verified=True,
+            ad__price_basis_unclear=False,
+            ad__image_dead_at__isnull=True,
+            ad__has_high_outlier=False,
+            ad__current_price__gt=10_000_000,
+            price_p50__gt=0,
+        )
+        .filter(Q(anomaly_score__isnull=True) | Q(anomaly_score__lte=max_anomaly))
+        .order_by("-ad__publish_at")[:500]
+    )
+    hits = []
+    for p in preds:
+        ad = p.ad
+        if ad.current_price <= p.price_p50 * discount_ratio:
+            hits.append({
+                "code": ad.code,
+                "model": ad.model.name_fa if ad.model_id else "",
+                "year": ad.year,
+                "price": ad.current_price,
+                "fair_p50": p.price_p50,
+                "discount_pct": round((1.0 - (ad.current_price / p.price_p50)) * 100.0, 1),
+                "city": ad.city.name_fa if ad.city_id else "",
+            })
+            if len(hits) >= limit:
+                break
+    cache.set("bama:price_drop_alerts", hits, timeout=1800)
+    return {"alerts": len(hits), "detail": f"cached {len(hits)} clean undervalued ads"}
+
+
 def photo_dedup(*, batch_size: int = 2000) -> dict:
     """Compute perceptual dhashes on archived images to catch dealer reposts."""
     from apps.jobs import photo_archive

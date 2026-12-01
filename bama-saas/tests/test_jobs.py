@@ -209,8 +209,8 @@ def test_hot_cadence_skips_warm_steps(stub_jobs):
     # `ml_train` is deliberately absent: it is minutes of CPU in its own
     # container, on its own `train` cadence.
     assert [s.name for s in report.steps] == [
-        "photo_archive", "mark_inactive", "deal_scores", "ml_score", "probe_sold", "notify", "alerts",
-        "alerts_send",
+        "photo_archive", "mark_inactive", "deal_scores", "ml_score",
+        "price_drop_alert", "probe_sold", "notify", "alerts", "alerts_send",
     ]
     assert "ml_train" not in seen
 

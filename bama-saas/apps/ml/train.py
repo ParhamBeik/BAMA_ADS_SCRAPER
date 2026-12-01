@@ -1278,12 +1278,81 @@ def _tier_vector(row: dict) -> list[float]:
     ]
 
 
+def train_top_models(*, top_k: int = 15, min_rows: int = 400) -> dict:
+    """Train per-model LightGBM quantile sub-models for the top-K volume cars."""
+    if not registry.ml_available():
+        return _refusal("top_models", "ml_unavailable", detail=registry.ML_UNAVAILABLE_REASON)
+    from collections import Counter
+    from pathlib import Path
+
+    import joblib
+    import lightgbm as lgb
+    import numpy as np
+    from django.conf import settings
+
+    rows = _rows(_population())
+    counts = Counter(r["model_id"] for r in rows if r.get("model_id"))
+    top_ids = [mid for mid, cnt in counts.most_common(top_k) if cnt >= min_rows]
+    if not top_ids:
+        return _refusal("top_models", "insufficient_cohort_rows", top_k=top_k)
+
+    bundles = {}
+    for mid in top_ids:
+        sub = [r for r in rows if r["model_id"] == mid]
+        fit_all, holdout = time_split(sub)
+        fit_rows, valid_rows = time_split(fit_all, fraction=VALIDATION_FRACTION)
+        if len(fit_rows) < 200 or len(valid_rows) < 30 or len(holdout) < 30:
+            continue
+        spec = features.fit_spec(fit_rows)
+        x_fit, _ = features.build(fit_rows, spec)
+        x_val, _ = features.build(valid_rows, spec)
+        x_hold, _ = features.build(holdout, spec)
+        y_fit = np.log(np.array([r["current_price"] for r in fit_rows], dtype=np.float64))
+        y_val = np.log(np.array([r["current_price"] for r in valid_rows], dtype=np.float64))
+        actual = [float(r["current_price"]) for r in holdout]
+        boosters = {}
+        for alpha in QUANTILES:
+            m = lgb.LGBMRegressor(
+                objective="quantile", alpha=alpha,
+                n_estimators=800, learning_rate=0.03, num_leaves=31,
+                min_child_samples=25, subsample=0.9, subsample_freq=1,
+                colsample_bytree=0.8, reg_lambda=1.0, verbose=-1, n_jobs=4,
+            )
+            m.fit(
+                x_fit, y_fit, categorical_feature=spec.categorical_indices,
+                eval_X=x_val, eval_y=y_val, eval_metric="quantile",
+                callbacks=[lgb.early_stopping(EARLY_STOPPING_ROUNDS, verbose=False)],
+            )
+            boosters[str(alpha)] = m
+        p50 = list(np.exp(boosters["0.5"].predict(x_hold)))
+        pinball = metrics.pinball_loss(actual, p50, 0.5)
+        bundles[mid] = {
+            "spec": spec,
+            "boosters": boosters,
+            "pinball_p50": pinball,
+            "rows": len(sub),
+        }
+
+    if not bundles:
+        return _refusal("top_models", "no_eligible_cohorts")
+    out_dir = Path(settings.ML_ARTIFACTS_DIR)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    joblib.dump(bundles, out_dir / "top_models.joblib", compress=3)
+    return {
+        "model": "top_models",
+        "trained": True,
+        "cohorts": len(bundles),
+        "model_ids": sorted(bundles),
+    }
+
+
 TRAINERS = {
     "price": train_price,
     "sell_fast": train_sell_fast,
     "anomaly": train_anomaly,
     "model_text": train_model_text,
     "value_tier": train_value_tiers,
+    "top_models": train_top_models,
 }
 
 

@@ -395,6 +395,11 @@ class Ad(models.Model):
                     has_high_outlier=False,
                 ),
             ),
+            models.Index(
+                fields=("status", "model", "year", "current_price"),
+                name="ad_filter_model_yr_price_idx",
+                condition=Q(current_price__gt=0),
+            ),
         ]
 
     def save(self, *args, **kwargs):
