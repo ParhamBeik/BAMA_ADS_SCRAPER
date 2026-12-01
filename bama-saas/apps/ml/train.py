@@ -1282,10 +1282,11 @@ def train_top_models(*, top_k: int = 15, min_rows: int = 400) -> dict:
     """Train per-model LightGBM quantile sub-models for the top-K volume cars."""
     if not registry.ml_available():
         return _refusal("top_models", "ml_unavailable", detail=registry.ML_UNAVAILABLE_REASON)
-    import joblib
-    import lightgbm as lgb
     from collections import Counter
     from pathlib import Path
+
+    import joblib
+    import lightgbm as lgb
     from django.conf import settings
 
     rows = _rows(_population())

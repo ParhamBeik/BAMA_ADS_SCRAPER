@@ -257,6 +257,7 @@ def price_drop_alert(
 ) -> dict:
     """Cache clean non-dealer ads priced >=15% below ML p50 fair value."""
     from django.core.cache import cache
+
     from apps.ml.models import AdPrediction
 
     preds = (
