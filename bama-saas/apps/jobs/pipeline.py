@@ -55,6 +55,7 @@ JOBS: dict[str, Callable[..., dict]] = {
     "alerts_send": jobs.alerts_send,
     "ml_train": jobs.ml_train,
     "ml_score": jobs.ml_score,
+    "price_drop_alert": jobs.price_drop_alert,
     "coverage": jobs.coverage,
     "backfill_images": jobs.backfill_images,
     "image_sweep": jobs.image_sweep,
@@ -80,13 +81,14 @@ JOBS: dict[str, Callable[..., dict]] = {
 # `ml_score` on both sides of a training step, and this is the side that
 # matters: `ml_train` is in no other cadence, so nothing else is affected.
 STEP_ORDER = ("fetch", "photo_archive", "mark_inactive", "link_reposts", "episodes", "snapshot",
-              "market_index", "warm_pulse", "deal_scores", "ml_train", "ml_score", "probe_sold",
+              "market_index", "warm_pulse", "deal_scores", "ml_train", "ml_score",
+              "price_drop_alert", "probe_sold",
               "notify", "alerts", "alerts_send", "coverage", "backfill_images",
               "image_sweep", "photo_dedup", "prune", "health")
 
 CADENCES = {
-    "hot": ("fetch", "photo_archive", "mark_inactive", "deal_scores", "ml_score", "probe_sold",
-            "notify", "alerts", "alerts_send"),
+    "hot": ("fetch", "photo_archive", "mark_inactive", "deal_scores", "ml_score",
+            "price_drop_alert", "probe_sold", "notify", "alerts", "alerts_send"),
     # `health` moved here from `maintenance`. Every check is local arithmetic
     # over rows this tick already touched — no network, ~4s — and on the 6-hour
     # cadence it was capable of missing a two-and-a-half hour outage entirely.
