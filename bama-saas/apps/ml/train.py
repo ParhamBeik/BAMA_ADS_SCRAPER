@@ -1287,6 +1287,7 @@ def train_top_models(*, top_k: int = 15, min_rows: int = 400) -> dict:
 
     import joblib
     import lightgbm as lgb
+    import numpy as np
     from django.conf import settings
 
     rows = _rows(_population())
@@ -1325,7 +1326,12 @@ def train_top_models(*, top_k: int = 15, min_rows: int = 400) -> dict:
             boosters[str(alpha)] = m
         p50 = list(np.exp(boosters["0.5"].predict(x_hold)))
         pinball = metrics.pinball_loss(actual, p50, 0.5)
-        bundles[mid] = {"spec": spec, "boosters": boosters, "pinball_p50": pinball, "rows": len(sub)}
+        bundles[mid] = {
+            "spec": spec,
+            "boosters": boosters,
+            "pinball_p50": pinball,
+            "rows": len(sub),
+        }
 
     if not bundles:
         return _refusal("top_models", "no_eligible_cohorts")
