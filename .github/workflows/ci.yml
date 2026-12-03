@@ -8,19 +8,50 @@ name: CI
 
 on:
   push:
-    branches: ["**"]
+    branches: [main]
     # A push that changes only Markdown (agent instructions, docs) is not tested or
     # deployed. Pull requests still run everything.
     paths-ignore: ["**/*.md"]
   pull_request:
   workflow_call:      # deploy.yml reuses this rather than duplicating the steps
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 defaults:
   run:
     working-directory: bama-saas
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      backend: ${{ steps.filter.outputs.backend }}
+      frontend: ${{ steps.filter.outputs.frontend }}
+    steps:
+      - uses: actions/checkout@v4
+        if: github.event_name == 'pull_request'
+      - uses: dorny/paths-filter@v3
+        id: filter
+        if: github.event_name == 'pull_request'
+        with:
+          filters: |
+            backend:
+              - 'bama-saas/apps/**'
+              - 'bama-saas/config/**'
+              - 'bama-saas/tests/**'
+              - 'bama-saas/pyproject.toml'
+              - 'bama-saas/Dockerfile'
+              - 'bama-saas/deploy/**'
+              - '.github/**'
+            frontend:
+              - 'bama-saas/ui/web/**'
+              - '.github/**'
+
   backend:
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -62,6 +93,8 @@ jobs:
       - run: pytest -q
 
   backend-hardened:
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -85,8 +118,9 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-      - run: pip install -e ".[test,ml]"
-      - run: pytest -q
+      - run: pip install -e ".[test]"
+      - name: Hardened API & security tests
+        run: pytest -q -k "hardened or public_reads or security or auth or health"
 
       # The suite cannot cover this: `testenv.py` sets DJANGO_DEBUG=1 before
       # Django is configured, so every test runs the *local* profile and the
@@ -108,6 +142,8 @@ jobs:
             python manage.py check --deploy --fail-level WARNING
 
   frontend:
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-latest
     env:
       VITE_SITE_URL: http://localhost:4173
