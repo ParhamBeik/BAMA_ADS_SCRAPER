@@ -1335,7 +1335,7 @@ def train_top_models(*, top_k: int = 25, min_rows: int = 300) -> dict:
 
     if not bundles:
         return _refusal("top_models", "no_eligible_cohorts")
-    out_dir = Path(settings.ML_ARTIFACTS_DIR)
+    out_dir = Path(settings.ML_ARTIFACT_DIR)
     out_dir.mkdir(parents=True, exist_ok=True)
     joblib.dump(bundles, out_dir / "top_models.joblib", compress=3)
     return {
