@@ -1280,7 +1280,7 @@ def _tier_vector(row: dict) -> list[float]:
 
 def train_top_models(*, top_k: int = 25, min_rows: int = 300) -> dict:
     """Train per-model LightGBM quantile sub-models for the top-K volume cars."""
-    if not registry.ml_available():
+    if not registry.ML_AVAILABLE:
         return _refusal("top_models", "ml_unavailable", detail=registry.ML_UNAVAILABLE_REASON)
     from collections import Counter
     from pathlib import Path
