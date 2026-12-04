@@ -11,5 +11,5 @@ def test_train_top_models_refuses_cleanly_when_ml_unavailable():
         train.registry, "ML_UNAVAILABLE_REASON", "ml paused"
     ):
         res = train.train_top_models()
-    assert res["status"] == "refused"
+    assert res["trained"] is False
     assert res["reason"] == "ml_unavailable"
