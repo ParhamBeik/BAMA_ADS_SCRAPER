@@ -18,6 +18,10 @@ Read `bama-saas/ARCHITECTURE.md` at session start and before changing structure,
 
 ## Required checks
 
+The pre-push hook in `.githooks/` runs the lint check on every push. Turn it on once per
+clone with `git config core.hooksPath .githooks`. Run the tests below yourself; the hook
+cannot, because they need PostgreSQL.
+
 From `bama-saas/`:
 
 ```bash
