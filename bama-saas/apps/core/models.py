@@ -729,6 +729,10 @@ class ListingEpisode(models.Model):
                 name="uq_episode_one_open_per_ad",
             ),
         ]
+        indexes = [
+            models.Index(fields=("ad", "started_at"), name="ep_ad_started_idx"),
+            models.Index(fields=("started_at", "ad"), name="ep_started_ad_idx"),
+        ]
 
     @property
     def is_open(self) -> bool:

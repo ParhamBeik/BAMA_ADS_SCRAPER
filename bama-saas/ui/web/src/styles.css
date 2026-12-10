@@ -246,12 +246,95 @@
 
 body {
   margin: 0;
-  background: var(--bg);
+  background-color: var(--bg);
+  background-image: radial-gradient(
+    ellipse 72% 38% at 50% -10%,
+    color-mix(in srgb, var(--accent) 8%, transparent),
+    transparent 68%
+  );
+  background-attachment: fixed;
   color: var(--text);
   font-family: var(--font);
   font-size: 14px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
+}
+
+/* Editorial Spotlight Hero */
+.hero-spotlight {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--border));
+  border-radius: 16px;
+  background:
+    radial-gradient(
+      ellipse 70% 90% at 0% 0%,
+      color-mix(in srgb, var(--accent) 10%, transparent),
+      transparent 65%
+    ),
+    var(--panel);
+  padding: 1.25rem 1.35rem;
+  box-shadow:
+    var(--shadow),
+    0 12px 32px -20px rgb(var(--scrim) / 28%);
+}
+
+.quick-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  border: 1px solid var(--border);
+  border-radius: 9999px;
+  background: var(--panel-2);
+  padding: 0.25rem 0.7rem;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text);
+  text-decoration: none;
+  transition: border-color 0.15s ease, background-color 0.15s ease, transform 0.15s ease;
+}
+
+.quick-chip:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  text-decoration: none;
+  transform: translateY(-1px);
+}
+
+/* Asking vs. peer median visual micro-bar on DealCard */
+.price-gauge {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  margin-top: 0.15rem;
+}
+
+.price-gauge-track {
+  position: relative;
+  height: 5px;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 9999px;
+  background: var(--panel-2);
+}
+
+.price-gauge-fill {
+  height: 100%;
+  border-radius: 9999px;
+  background: var(--up);
+}
+
+.price-gauge-fill.suspect {
+  background: var(--warn);
+}
+
+.price-gauge-labels {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10.5px;
+  color: var(--muted);
 }
 
 /* Scraped source text — titles, city names, seller names. Same family as the
@@ -598,9 +681,28 @@ code {
 /* Extends .listing-card rather than replacing it: the Explorer grid and the deal
    board are the same object at two levels of detail, and two card systems would
    drift apart the first time either changed. */
-.listing-card { transition: border-color .12s, box-shadow .12s; }
-.listing-card:hover { border-color: var(--accent); box-shadow: var(--shadow); text-decoration: none; }
+.listing-card {
+  transition: border-color 0.16s ease, box-shadow 0.18s ease, transform 0.16s ease;
+}
+.listing-card:hover {
+  border-color: var(--accent);
+  box-shadow: var(--shadow), 0 10px 24px -16px rgb(var(--scrim) / 30%);
+  transform: translateY(-2px);
+  text-decoration: none;
+}
 .listing-card .thumb { position: relative; }
+.listing-card .thumb img { transition: transform 0.28s ease; }
+.listing-card:hover .thumb img { transform: scale(1.035); }
+@media (prefers-reduced-motion: reduce) {
+  .listing-card,
+  .listing-card:hover,
+  .listing-card .thumb img,
+  .listing-card:hover .thumb img,
+  .quick-chip:hover {
+    transform: none;
+    transition: none;
+  }
+}
 
 /* The one number the page exists to show, at the size that says so. Shaped
    like the thing it is: a price tag, punched with a hole near the string
