@@ -769,6 +769,13 @@ def ml_train(*, only: str | None = None) -> dict:
     return train_all(only=only)
 
 
+def ml_hpo() -> dict:
+    """Run bounded LightGBM hyperparameter search and top-60 per-model sub-models."""
+    from apps.ml.train import run_hpo_cycle
+
+    return run_hpo_cycle()
+
+
 def ml_score(*, limit: int | None = None, incremental: bool = False) -> dict:
     """Rescore the live catalogue with whatever models are ACTIVE.
 

@@ -54,6 +54,7 @@ JOBS: dict[str, Callable[..., dict]] = {
     "alerts": jobs.alerts,
     "alerts_send": jobs.alerts_send,
     "ml_train": jobs.ml_train,
+    "ml_hpo": jobs.ml_hpo,
     "ml_score": jobs.ml_score,
     "price_drop_alert": jobs.price_drop_alert,
     "coverage": jobs.coverage,
@@ -84,7 +85,7 @@ STEP_ORDER = ("fetch", "photo_archive", "mark_inactive", "link_reposts", "episod
               "market_index", "warm_pulse", "deal_scores", "ml_train", "ml_score",
               "price_drop_alert", "probe_sold",
               "notify", "alerts", "alerts_send", "coverage", "backfill_images",
-              "image_sweep", "photo_dedup", "prune", "health")
+              "image_sweep", "photo_dedup", "prune", "health", "ml_hpo")
 
 CADENCES = {
     "hot": ("fetch", "photo_archive", "mark_inactive", "deal_scores", "ml_score",
@@ -103,6 +104,7 @@ CADENCES = {
     # for the same cores on a small VPS. `ml_score` follows so a newly promoted
     # model reaches the board without waiting for the next hot tick.
     "train": ("ml_train", "ml_score"),
+    "hpo": ("ml_hpo",),
     # backfill_images is local and idempotent: it sweeps up rows whose photos
     # were never extracted, so a listing does not have to be re-observed before
     # the board can show it.
