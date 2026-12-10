@@ -21,6 +21,7 @@ import { useAuth } from "@/auth";
 import { useTheme, type ThemeChoice } from "@/theme";
 import { BrandMark } from "@/ui";
 import { useUnreadAlerts } from "@/alerts";
+import { CommandJump } from "@/components/CommandJump";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
@@ -189,6 +190,7 @@ export function AppHeader() {
         ))}
       </nav>
       <div className="ms-auto flex flex-none items-center gap-2">
+        <CommandJump />
         <ThemeToggle />
         <AccountMenu />
       </div>

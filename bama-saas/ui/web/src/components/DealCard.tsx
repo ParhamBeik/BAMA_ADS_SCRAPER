@@ -174,6 +174,10 @@ export function DealCard({ deal, suspect }: { deal: Deal; suspect: boolean }) {
   // link and the model's note are on the listing page one tap away; on the card they made
   // eight rows, and a struck-through median read as the car's old price.
   const note = verdictNote(deal) ?? (suspect ? SUSPECT_NOTE : null);
+  const ratioPct =
+    deal.price != null && deal.peer_median != null && deal.peer_median > 0 && deal.price < deal.peer_median
+      ? Math.max(18, Math.min(96, Math.round((deal.price / deal.peer_median) * 100)))
+      : null;
   return (
     <div className="listing-card stretch-host">
       <Thumb src={deal.image_url}>
@@ -202,6 +206,20 @@ export function DealCard({ deal, suspect }: { deal: Deal; suspect: boolean }) {
           <span className="deal-price">{toman(deal.price)}</span>
           <span>{km(deal.mileage)}</span>
         </div>
+        {ratioPct != null && (
+          <div className="price-gauge" aria-hidden="true">
+            <div className="price-gauge-track">
+              <div
+                className={`price-gauge-fill${suspect ? " suspect" : ""}`}
+                style={{ width: `${ratioPct}%` }}
+              />
+            </div>
+            <div className="price-gauge-labels">
+              <span>قیمت آگهی</span>
+              <span>میانه {toman(deal.peer_median)}</span>
+            </div>
+          </div>
+        )}
         <div className="row card-facts">
           <span>{modelYear(deal.year)}</span>
           <span aria-hidden>·</span>

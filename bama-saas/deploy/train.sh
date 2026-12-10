@@ -59,7 +59,7 @@ if [ "${1:-}" = "once" ]; then
     exit $?
 fi
 
-TRAIN_EVERY="${BAMA_TRAIN_EVERY:-5400}"
+TRAIN_EVERY="${BAMA_TRAIN_EVERY:-86400}"
 # Wait for the first hot tick to have filled the board before the first fit.
 # On a cold database there is nothing to learn from, and the trainers would all
 # refuse with `insufficient_rows` — a correct answer, but a noisy way to start.

@@ -72,14 +72,14 @@ from apps.ml.models import AdPrediction
 
 # Shorter than the worker tick, so a cached landing page is never more than one
 # cycle behind the data it summarises.
-MARKETS_CACHE_SECONDS = 120
+MARKETS_CACHE_SECONDS = 300
 # Picker counts (brands, cities, the default model list) scan every listable ad
 # — 1-5 s each on the VPS, and the model browser fires three at once. The warm
 # tick (every 30 min) rewrites them, so this outlives it and no reader ever
 # pays for a miss; the crawl moves these by a handful per tick.
 CATALOG_CACHE_SECONDS = 45 * 60
 # Shorter than the hot tick that rebuilds the board.
-DEAL_BOARD_CACHE_SECONDS = 120
+DEAL_BOARD_CACHE_SECONDS = 300
 # A car's price page reads every listing of that car in Python: ~1 s of CPU for
 # a 206 on the VPS. Uncached, 20 readers queued it to 12.6 s at the median
 # (load test 2026-10-15). Shared by every reader, so held like the catalog.
