@@ -317,8 +317,26 @@ def train_price() -> dict:
     # 3-fold expanding-window time-series CV over (num_leaves, min_child_samples)
     # on the median quantile to pick the best tree complexity before fitting all
     # three quantiles on the full fit split.
-    best_leaves, best_min_child = 31, 40
-    cv_grid = ((31, 40), (31, 20), (63, 40), (63, 20))
+    best_params = {
+        "learning_rate": 0.03,
+        "num_leaves": 31,
+        "min_child_samples": 40,
+        "colsample_bytree": 0.8,
+        "reg_lambda": 1.0,
+    }
+    cv_candidates = [
+        {"learning_rate": 0.03, "num_leaves": 31, "min_child_samples": 40,
+         "colsample_bytree": 0.8, "reg_lambda": 1.0},
+        {"learning_rate": 0.03, "num_leaves": 31, "min_child_samples": 20,
+         "colsample_bytree": 0.8, "reg_lambda": 1.0},
+        {"learning_rate": 0.03, "num_leaves": 63, "min_child_samples": 40,
+         "colsample_bytree": 0.8, "reg_lambda": 1.0},
+        {"learning_rate": 0.03, "num_leaves": 63, "min_child_samples": 20,
+         "colsample_bytree": 0.8, "reg_lambda": 1.0},
+    ]
+    stored_best = load_best_hparams("price")
+    if stored_best and stored_best not in cv_candidates:
+        cv_candidates.append(stored_best)
     n_fit = len(fit_rows)
     if n_fit >= 600:
         folds = [
@@ -327,16 +345,21 @@ def train_price() -> dict:
             (int(n_fit * 0.83), n_fit),
         ]
         best_cv_loss = float("inf")
-        for n_leaves, min_child in cv_grid:
+        for cand in cv_candidates:
             fold_losses = []
             for tr_end, va_end in folds:
                 if tr_end < 100 or va_end - tr_end < 40:
                     continue
                 cv_model = lgb.LGBMRegressor(
                     objective="quantile", alpha=0.5,
-                    n_estimators=1200, learning_rate=0.03, num_leaves=n_leaves,
-                    min_child_samples=min_child, subsample=0.9, subsample_freq=1,
-                    colsample_bytree=0.8, reg_lambda=1.0, verbose=-1, n_jobs=4,
+                    n_estimators=1200,
+                    learning_rate=float(cand["learning_rate"]),
+                    num_leaves=int(cand["num_leaves"]),
+                    min_child_samples=int(cand["min_child_samples"]),
+                    subsample=0.9, subsample_freq=1,
+                    colsample_bytree=float(cand["colsample_bytree"]),
+                    reg_lambda=float(cand["reg_lambda"]),
+                    verbose=-1, n_jobs=2,
                 )
                 cv_model.fit(
                     x_fit[:tr_end], y_fit[:tr_end],
@@ -351,15 +374,20 @@ def train_price() -> dict:
                 mean_loss = sum(fold_losses) / len(fold_losses)
                 if mean_loss < best_cv_loss:
                     best_cv_loss = mean_loss
-                    best_leaves, best_min_child = n_leaves, min_child
+                    best_params = dict(cand)
 
     boosters, preds, rounds = {}, {}, {}
     for alpha in QUANTILES:
         model = lgb.LGBMRegressor(
             objective="quantile", alpha=alpha,
-            n_estimators=1200, learning_rate=0.03, num_leaves=best_leaves,
-            min_child_samples=best_min_child, subsample=0.9, subsample_freq=1,
-            colsample_bytree=0.8, reg_lambda=1.0, verbose=-1, n_jobs=4,
+            n_estimators=1200,
+            learning_rate=float(best_params["learning_rate"]),
+            num_leaves=int(best_params["num_leaves"]),
+            min_child_samples=int(best_params["min_child_samples"]),
+            subsample=0.9, subsample_freq=1,
+            colsample_bytree=float(best_params["colsample_bytree"]),
+            reg_lambda=float(best_params["reg_lambda"]),
+            verbose=-1, n_jobs=2,
         )
         model.fit(
             x_fit, y_fit, categorical_feature=spec.categorical_indices,
@@ -1278,7 +1306,162 @@ def _tier_vector(row: dict) -> list[float]:
     ]
 
 
-def train_top_models(*, top_k: int = 25, min_rows: int = 300) -> dict:
+def _hparams_path():
+    from pathlib import Path
+
+    from django.conf import settings
+
+    return Path(settings.ML_ARTIFACT_DIR) / "best_hparams.json"
+
+
+def load_best_hparams(model_name: str) -> dict | None:
+    """Load persisted winning LightGBM hyperparameters for ``model_name``, if any."""
+    import json
+
+    path = _hparams_path()
+    if not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    entry = data.get(model_name)
+    if isinstance(entry, dict) and isinstance(entry.get("params"), dict):
+        return dict(entry["params"])
+    return None
+
+
+def save_best_hparams(model_name: str, params: dict, cv_loss: float) -> bool:
+    """Persist ``params`` only if ``cv_loss`` improves over the stored best."""
+    import json
+
+    path = _hparams_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = {}
+    if path.exists():
+        try:
+            loaded = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                data = loaded
+        except (OSError, ValueError):
+            data = {}
+    prev = data.get(model_name)
+    if isinstance(prev, dict) and isinstance(prev.get("cv_loss"), (int, float)):
+        if float(cv_loss) >= float(prev["cv_loss"]):
+            return False
+    data[model_name] = {
+        "params": dict(params),
+        "cv_loss": round(float(cv_loss), 6),
+    }
+    path.write_text(json.dumps(data, indent=2, sort_keys=True), encoding="utf-8")
+    return True
+
+
+HPO_SEARCH_GRID: tuple[dict, ...] = (
+    {"learning_rate": 0.02, "num_leaves": 31, "min_child_samples": 15,
+     "colsample_bytree": 0.70, "reg_lambda": 0.5},
+    {"learning_rate": 0.02, "num_leaves": 63, "min_child_samples": 15,
+     "colsample_bytree": 0.70, "reg_lambda": 2.0},
+    {"learning_rate": 0.02, "num_leaves": 63, "min_child_samples": 30,
+     "colsample_bytree": 0.85, "reg_lambda": 2.0},
+    {"learning_rate": 0.02, "num_leaves": 95, "min_child_samples": 30,
+     "colsample_bytree": 0.70, "reg_lambda": 5.0},
+    {"learning_rate": 0.03, "num_leaves": 31, "min_child_samples": 15,
+     "colsample_bytree": 0.70, "reg_lambda": 0.5},
+    {"learning_rate": 0.03, "num_leaves": 63, "min_child_samples": 15,
+     "colsample_bytree": 0.85, "reg_lambda": 2.0},
+    {"learning_rate": 0.03, "num_leaves": 95, "min_child_samples": 30,
+     "colsample_bytree": 0.85, "reg_lambda": 5.0},
+    {"learning_rate": 0.03, "num_leaves": 95, "min_child_samples": 50,
+     "colsample_bytree": 0.70, "reg_lambda": 2.0},
+    {"learning_rate": 0.05, "num_leaves": 31, "min_child_samples": 20,
+     "colsample_bytree": 0.85, "reg_lambda": 0.5},
+    {"learning_rate": 0.05, "num_leaves": 63, "min_child_samples": 30,
+     "colsample_bytree": 0.70, "reg_lambda": 2.0},
+    {"learning_rate": 0.05, "num_leaves": 95, "min_child_samples": 50,
+     "colsample_bytree": 0.85, "reg_lambda": 5.0},
+    {"learning_rate": 0.02, "num_leaves": 95, "min_child_samples": 50,
+     "colsample_bytree": 0.85, "reg_lambda": 5.0},
+)
+
+
+def run_hpo_search(*, max_trials: int = 12) -> dict:
+    """Expanding 4-fold time-series CV hyperparameter search for the price model."""
+    if not registry.ML_AVAILABLE:
+        return _refusal("hpo_search", "ml_unavailable", detail=registry.ML_UNAVAILABLE_REASON)
+    import lightgbm as lgb
+    import numpy as np
+
+    rows = _rows(_population())
+    fit_all, _holdout = time_split(rows)
+    if len(fit_all) < 800:
+        return _refusal("hpo_search", "insufficient_rows", rows=len(fit_all))
+
+    spec = features.fit_spec(fit_all)
+    x_all, _ = features.build(fit_all, spec)
+    y_all = np.log(np.array([r["current_price"] for r in fit_all], dtype=np.float64))
+    n = len(fit_all)
+    folds = [
+        (int(n * 0.45), int(n * 0.58)),
+        (int(n * 0.58), int(n * 0.72)),
+        (int(n * 0.72), int(n * 0.86)),
+        (int(n * 0.86), n),
+    ]
+
+    best_loss = float("inf")
+    best_cfg: dict | None = None
+    trials_run = 0
+    for cfg in HPO_SEARCH_GRID[:max_trials]:
+        fold_losses = []
+        for tr_end, va_end in folds:
+            if tr_end < 150 or va_end - tr_end < 40:
+                continue
+            model = lgb.LGBMRegressor(
+                objective="quantile",
+                alpha=0.5,
+                n_estimators=1200,
+                learning_rate=float(cfg["learning_rate"]),
+                num_leaves=int(cfg["num_leaves"]),
+                min_child_samples=int(cfg["min_child_samples"]),
+                subsample=0.9,
+                subsample_freq=1,
+                colsample_bytree=float(cfg["colsample_bytree"]),
+                reg_lambda=float(cfg["reg_lambda"]),
+                verbose=-1,
+                n_jobs=2,
+            )
+            model.fit(
+                x_all[:tr_end],
+                y_all[:tr_end],
+                categorical_feature=spec.categorical_indices,
+                eval_X=x_all[tr_end:va_end],
+                eval_y=y_all[tr_end:va_end],
+                eval_metric="quantile",
+                callbacks=[lgb.early_stopping(EARLY_STOPPING_ROUNDS, verbose=False)],
+            )
+            err = y_all[tr_end:va_end] - model.predict(x_all[tr_end:va_end])
+            fold_losses.append(float(np.mean(np.maximum(0.5 * err, -0.5 * err))))
+        if fold_losses:
+            trials_run += 1
+            mean_loss = sum(fold_losses) / len(fold_losses)
+            if mean_loss < best_loss:
+                best_loss = mean_loss
+                best_cfg = dict(cfg)
+
+    if best_cfg is None:
+        return _refusal("hpo_search", "no_valid_folds")
+    improved = save_best_hparams("price", best_cfg, best_loss)
+    return {
+        "model": "hpo_search",
+        "trained": True,
+        "trials": trials_run,
+        "best_cv_loss": round(best_loss, 6),
+        "improved": improved,
+        "best_params": best_cfg,
+    }
+
+
+def train_top_models(*, top_k: int = 60, min_rows: int = 200) -> dict:
     """Train per-model LightGBM quantile sub-models for the top-K volume cars."""
     if not registry.ML_AVAILABLE:
         return _refusal("top_models", "ml_unavailable", detail=registry.ML_UNAVAILABLE_REASON)
@@ -1296,12 +1479,19 @@ def train_top_models(*, top_k: int = 25, min_rows: int = 300) -> dict:
     if not top_ids:
         return _refusal("top_models", "insufficient_cohort_rows", top_k=top_k)
 
+    best_hp = load_best_hparams("price") or {}
+    lr = float(best_hp.get("learning_rate", 0.03))
+    leaves = int(best_hp.get("num_leaves", 31))
+    min_child = int(best_hp.get("min_child_samples", 25))
+    colsample = float(best_hp.get("colsample_bytree", 0.8))
+    reg_lam = float(best_hp.get("reg_lambda", 1.0))
+
     bundles = {}
     for mid in top_ids:
         sub = [r for r in rows if r["model_id"] == mid]
         fit_all, holdout = time_split(sub)
         fit_rows, valid_rows = time_split(fit_all, fraction=VALIDATION_FRACTION)
-        if len(fit_rows) < 200 or len(valid_rows) < 30 or len(holdout) < 30:
+        if len(fit_rows) < 140 or len(valid_rows) < 25 or len(holdout) < 25:
             continue
         spec = features.fit_spec(fit_rows)
         x_fit, _ = features.build(fit_rows, spec)
@@ -1314,9 +1504,9 @@ def train_top_models(*, top_k: int = 25, min_rows: int = 300) -> dict:
         for alpha in QUANTILES:
             m = lgb.LGBMRegressor(
                 objective="quantile", alpha=alpha,
-                n_estimators=800, learning_rate=0.03, num_leaves=31,
-                min_child_samples=25, subsample=0.9, subsample_freq=1,
-                colsample_bytree=0.8, reg_lambda=1.0, verbose=-1, n_jobs=4,
+                n_estimators=800, learning_rate=lr, num_leaves=leaves,
+                min_child_samples=min_child, subsample=0.9, subsample_freq=1,
+                colsample_bytree=colsample, reg_lambda=reg_lam, verbose=-1, n_jobs=2,
             )
             m.fit(
                 x_fit, y_fit, categorical_feature=spec.categorical_indices,
@@ -1344,6 +1534,13 @@ def train_top_models(*, top_k: int = 25, min_rows: int = 300) -> dict:
         "cohorts": len(bundles),
         "model_ids": sorted(bundles),
     }
+
+
+def run_hpo_cycle() -> dict:
+    """Run bounded HPO search followed by top-60 per-model quantile sub-models."""
+    hpo = run_hpo_search(max_trials=12)
+    top = train_top_models(top_k=60, min_rows=200)
+    return {"hpo": hpo, "top_models": top}
 
 
 TRAINERS = {

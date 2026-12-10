@@ -42,38 +42,55 @@ fi
 
 log() { echo "[$(date -u '+%Y-%m-%dT%H:%M:%SZ')] train: $*"; }
 
-tick() {
+run_cmd() {
     # The same flock discipline as the worker. Two concurrent fits would both
     # write artifacts and both call `promote`, and the second would retire a
     # model the first had just made live.
     lock="/tmp/bama-train.lock"
     if command -v flock >/dev/null 2>&1; then
-        flock -n "$lock" "$PYTHON_BIN" manage.py bama train
+        flock -n "$lock" nice -n 10 "$PYTHON_BIN" manage.py bama "$1"
     else
-        "$PYTHON_BIN" manage.py bama train
+        nice -n 10 "$PYTHON_BIN" manage.py bama "$1"
     fi
 }
 
 if [ "${1:-}" = "once" ]; then
-    tick
+    run_cmd train
     exit $?
 fi
 
-TRAIN_EVERY="${BAMA_TRAIN_EVERY:-5400}"
+TRAIN_EVERY="${BAMA_TRAIN_EVERY:-21600}"
+HPO_EVERY="${BAMA_HPO_EVERY:-1800}"
 # Wait for the first hot tick to have filled the board before the first fit.
 # On a cold database there is nothing to learn from, and the trainers would all
 # refuse with `insufficient_rows` — a correct answer, but a noisy way to start.
 TRAIN_DELAY="${BAMA_TRAIN_DELAY:-120}"
 
-log "started (every=${TRAIN_EVERY}s first run in ${TRAIN_DELAY}s)"
+log "started (train_every=${TRAIN_EVERY}s hpo_every=${HPO_EVERY}s first run in ${TRAIN_DELAY}s)"
 sleep "$TRAIN_DELAY"
 
+now=$(date +%s)
+next_train=$now
+next_hpo=$((now + 60))
+
 while true; do
-    log "cycle start"
-    if tick; then
-        log "cycle ok"
-    else
-        log "cycle FAILED rc=$? (retrying next cycle)" >&2
+    now=$(date +%s)
+    if [ "$now" -ge "$next_train" ]; then
+        log "train cycle start"
+        if run_cmd train; then
+            log "train cycle ok"
+        else
+            log "train cycle FAILED rc=$? (retrying next cycle)" >&2
+        fi
+        next_train=$(($(date +%s) + TRAIN_EVERY))
+    elif [ "$now" -ge "$next_hpo" ]; then
+        log "hpo cycle start"
+        if run_cmd hpo; then
+            log "hpo cycle ok"
+        else
+            log "hpo cycle FAILED rc=$? (retrying next cycle)" >&2
+        fi
+        next_hpo=$(($(date +%s) + HPO_EVERY))
     fi
-    sleep "$TRAIN_EVERY"
+    sleep 60
 done
