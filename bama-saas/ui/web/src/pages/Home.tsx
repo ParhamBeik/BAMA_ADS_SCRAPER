@@ -23,14 +23,14 @@
 import { lazy, Suspense } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "react-router-dom";
-import { AlertTriangle, ArrowLeft } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Wallet } from "lucide-react";
 import { api } from "../api";
 import type { Envelope } from "../api";
 import { qs, useFilters } from "../filters";
-import { Async, Card, HowWeKnow, Provenance, SeriesCaveats, Stat, type IndexSample } from "../ui";
+import { Async, Card, Fa, HowWeKnow, Provenance, SeriesCaveats, Stat, type IndexSample } from "../ui";
 import { fa, num, pct } from "../format";
 import { WindowPicker } from "../components/WindowPicker";
-import { ModelCombobox } from "../components/ModelCombobox";
+import { ModelCombobox, type ModelRow } from "../components/ModelCombobox";
 import { DealCard, onePerSeller, type DealBoard } from "../components/DealCard";
 import { Button } from "../components/ui/button";
 
@@ -223,28 +223,76 @@ export function Home() {
     queryFn: ({ signal }) =>
       api.get<MarketRead>(`/api/analytics/market-read/${qs({ days })}`, signal),
   });
+  const popularModels = useQuery({
+    queryKey: ["home-popular-models"],
+    staleTime: 5 * 60_000,
+    queryFn: ({ signal }) => api.get<ModelRow[]>("/api/models/", signal),
+  });
 
   const readData = read.data && read.data.available !== false ? read.data : undefined;
   const position = readData ? (POSITION[readData.position] ?? POSITION.mixed) : null;
+  const quickModels = (popularModels.data ?? []).slice(0, 6);
+  const verdictTone =
+    readData?.position === "buyers_market"
+      ? " verdict-below"
+      : readData?.position === "sellers_market"
+        ? " verdict-above"
+        : " verdict-inline";
 
   return (
     <div className="stack">
-      {/* What most visitors came for, first: one car's price, then cars. */}
-      <Card title="قیمت یک خودرو" action={
-        <Button asChild variant="ghost" size="sm"><Link to="/price?mode=budget">با بودجه‌ی من</Link></Button>
-      }>
-        <ModelCombobox
-          onSelect={(model) => model && navigate(`/price?model=${model.id}`)}
-          placeholder="نام مدل را بنویسید…"
-        />
-      </Card>
+      {/* Spotlight Hero: what most visitors came for, first — one car's fair price. */}
+      <section className="hero-spotlight">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h1 className="m-0 text-xl font-extrabold tracking-tight sm:text-2xl">
+              قیمت واقعی خودرو، در یک نگاه
+            </h1>
+            <p className="text-muted-foreground m-0 mt-0.5 text-xs sm:text-[13px]">
+              مدل را انتخاب کنید تا بازه منصفانه، همتایان تازه و آگهی‌های زیر قیمت را ببینید.
+            </p>
+          </div>
+          {overview.data && (
+            <span className="border-border bg-panel-2 text-muted-foreground inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium">
+              <span className="bg-up size-1.5 rounded-full" aria-hidden="true" />
+              <span className="font-mono">{num(overview.data.active_listings)}</span> آگهی فعال
+            </span>
+          )}
+        </div>
+
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <div className="min-w-0 flex-1">
+            <ModelCombobox
+              onSelect={(model) => model && navigate(`/price?model=${model.id}`)}
+              placeholder="نام مدل را بنویسید (مثلاً ۲۰۷، دنا، تارا)…"
+              className="h-11 w-full rounded-xl text-sm"
+            />
+          </div>
+          <Button asChild size="lg" className="h-11 shrink-0 rounded-xl px-4">
+            <Link to="/price?mode=budget">
+              <Wallet className="size-4" /> با بودجه‌ی من
+            </Link>
+          </Button>
+        </div>
+
+        {quickModels.length > 0 && (
+          <div className="mt-3 flex flex-wrap items-center gap-1.5">
+            <span className="text-muted-foreground me-1 text-[11.5px]">پرجستجو:</span>
+            {quickModels.map((m) => (
+              <Link key={m.id} to={`/price?model=${m.id}`} className="quick-chip">
+                <Fa>{m.name_fa}</Fa>
+              </Link>
+            ))}
+          </div>
+        )}
+      </section>
       <BestBuys />
 
       <div className="row between gap-y-2" style={{ marginBottom: 2 }}>
         <div className="min-w-0">
-          <h1 style={{ margin: 0, fontSize: 22, letterSpacing: "-0.01em" }}>
+          <h2 style={{ margin: 0, fontSize: 19, letterSpacing: "-0.01em" }}>
             نبض بازار خودرو
-          </h1>
+          </h2>
         </div>
         <WindowPicker className="w-full sm:w-auto" defaultDays={DEFAULT_DAYS} />
       </div>
@@ -257,7 +305,7 @@ export function Home() {
             return (
               <>
                 {position && readData && (
-                  <div className="verdict" style={{ marginBottom: 12 }}>
+                  <div className={`verdict${verdictTone}`} style={{ marginBottom: 12 }}>
                     <strong>{position.title}</strong>
                     <span className="muted">{position.advice}</span>
                     {readData.price_trend?.turning && (
