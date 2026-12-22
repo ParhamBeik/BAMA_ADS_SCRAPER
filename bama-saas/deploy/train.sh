@@ -11,10 +11,20 @@
 # the same cores and make the crawl look slow for reasons nothing in the crawl
 # logs would explain.
 #
-# Daily by default, and that is not a throughput decision. The promotion gate
-# compares a challenger against the incumbent on a fresh holdout, and a holdout
-# an hour wide is noise: retraining every hour would swap models on sampling
-# error and change the number on a card several times a day.
+# Every six hours, and nothing in between. Measured on the stored results
+# (6-22 December 2026):
+#
+#   * Training improves the price model: 8 of 67 fits were promoted in two
+#     weeks and its holdout loss fell from 0.0472 to 0.0384. Replaying the same
+#     fits through the gate, a 12 h schedule averages 0.3% worse and a 24 h one
+#     1.1% worse, so six hours stays. The gate, not the schedule, is what stops
+#     a model being swapped on sampling noise.
+#   * The hyperparameter search did not: 139 runs, 149 hours, 0 improvements.
+#     It took about 20 of the trainer's 22 busy hours a day. Its saved winner
+#     (`best_hparams.json`) is still a candidate in every price fit.
+#
+# So the search is off unless BAMA_HPO_EVERY (seconds) is set; run one by hand
+# with `manage.py bama hpo`.
 #
 # Deliberately no `set -e` in the loop, for the same reason as worker.sh: a
 # failed fit must be logged and retried on the next tick, never take the
@@ -60,7 +70,7 @@ if [ "${1:-}" = "once" ]; then
 fi
 
 TRAIN_EVERY="${BAMA_TRAIN_EVERY:-21600}"
-HPO_EVERY="${BAMA_HPO_EVERY:-300}"
+HPO_EVERY="${BAMA_HPO_EVERY:-0}"
 # Wait for the first hot tick to have filled the board before the first fit.
 # On a cold database there is nothing to learn from, and the trainers would all
 # refuse with `insufficient_rows` — a correct answer, but a noisy way to start.
@@ -83,7 +93,7 @@ while true; do
             log "train cycle FAILED rc=$? (retrying next cycle)" >&2
         fi
         next_train=$(($(date +%s) + TRAIN_EVERY))
-    elif [ "$now" -ge "$next_hpo" ]; then
+    elif [ "$HPO_EVERY" -gt 0 ] && [ "$now" -ge "$next_hpo" ]; then
         log "hpo cycle start"
         if run_cmd hpo; then
             log "hpo cycle ok"
