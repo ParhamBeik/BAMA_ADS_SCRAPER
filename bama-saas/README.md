@@ -135,9 +135,10 @@ rate against bama.ir.
 `deploy/train.sh` is the second loop, in its own container. Training is the one
 job here that saturates a CPU for minutes rather than seconds, and running it
 inside the worker loop would make the crawl look slow for reasons nothing in the
-crawl logs would explain. Daily, not hourly: the promotion gate compares a
-challenger against a fresh holdout, and a holdout an hour wide would swap models
-on sampling noise.
+crawl logs would explain. It trains every six hours; the promotion gate,
+not the schedule, decides whether a new model goes live. The hyperparameter
+search is off by default (`BAMA_HPO_EVERY=0`) because it improved nothing in 139
+runs; run one by hand with `manage.py bama hpo`.
 
 There is no full-feed sweep. Coverage accumulates from bounded chunks, because
 the old ~936-page sweep only completed 11 times in 28 attempts and removal
