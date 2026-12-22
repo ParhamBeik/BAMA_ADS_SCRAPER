@@ -54,6 +54,7 @@ from apps.core.notify import (
 from apps.core.pricing import compute_deal_scores, deal_window, refresh_cohort_deal_scores
 from apps.core.quality import verified
 from apps.core.research import build_index
+from apps.core.sync import sync_rows
 from apps.jobs.fetcher import (
     FIRST_PAGE,
     PAGE_SIZE,
@@ -524,8 +525,9 @@ def sync_episodes(*, limit: int | None = None, full: bool = False) -> dict:
 def daily_snapshot() -> dict:
     """Rebuild today's per-cohort inventory rows.
 
-    Idempotent for today: drops today's rows and rebuilds. Aggregated in Python
-    because median has no ORM aggregate and the pull is one narrow scan.
+    Idempotent for today: today's rows end up equal to the rebuild, and only
+    the ones that differ are written. Aggregated in Python because median has
+    no ORM aggregate and the pull is one narrow scan.
 
     The cohort key must be ``year_jalali``, never the raw mixed-calendar
     ``year``: grouping on `year` split every real cohort into a Jalali half and
@@ -533,7 +535,6 @@ def daily_snapshot() -> dict:
     be matched across days by the index that reads these rows.
     """
     today = timezone.now().date()
-    DailyInventorySnapshot.objects.filter(date=today).delete()
 
     groups: dict = defaultdict(lambda: {"prices": [], "new": 0})
     # UNVERIFIED counts as inventory here, unlike on the browse and deal
@@ -565,8 +566,11 @@ def daily_snapshot() -> dict:
         for (model_id, variant_id, year), g in groups.items()
         if (prices := g["prices"])
     ]
-    if objs:
-        DailyInventorySnapshot.objects.bulk_create(objs, batch_size=500)
+    sync_rows(
+        DailyInventorySnapshot, objs,
+        key=("model_id", "variant_id", "year_jalali", "date"),
+        existing=DailyInventorySnapshot.objects.filter(date=today).order_by(),
+    )
 
     return {
         "slices": len(objs), "date": str(today),
@@ -604,7 +608,11 @@ def market_index() -> dict:
             .values_list(field, flat=True)
         )
 
-    points = build_index(MarketIndex.Scope.MARKET, None)
+    # Every snapshot row, read once: the market series and all segment series
+    # are built from it. Each used to read the whole table for itself, 18 times
+    # a run.
+    market = research.cohort_series(MarketIndex.Scope.MARKET)
+    points = build_index(MarketIndex.Scope.MARKET, None, by_date=market)
     scopes = 1
     for slug in eligible("model__brand__slug"):
         points += build_index(MarketIndex.Scope.BRAND, slug)
@@ -630,7 +638,8 @@ def market_index() -> dict:
                 # one or two cars pretending to be a segment.
                 if cohorts < MIN_SCOPE_COHORTS:
                     continue
-                points += build_index(axis, key, segments=segments)
+                points += build_index(
+                    axis, key, by_date=research.segment_series(market, segments, axis, key))
                 scopes += 1
 
     return {"scopes": scopes, "points": points}

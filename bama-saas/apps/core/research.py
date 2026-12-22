@@ -44,6 +44,7 @@ from apps.core.quality import (
     without_cohort_outliers,
     without_high_outliers,
 )
+from apps.core.sync import sync_rows
 
 # ---------------------------------------------------------------------------
 # Matched-cohort chained price index
@@ -286,6 +287,17 @@ def cohort_series(
     return by_date
 
 
+def segment_series(market: dict, segments: dict, scope: str, scope_id: str) -> dict:
+    """``cohort_series`` for one segment, cut out of the whole-market series.
+
+    A segment is a subset of the market's cohorts, so a caller building all of
+    them reads the snapshot table once instead of once per segment.
+    """
+    members = {key for key, axes in segments.items() if axes.get(scope) == scope_id}
+    cut = ((d, {k: v for k, v in day.items() if k in members}) for d, day in market.items())
+    return {d: day for d, day in cut if day}
+
+
 def compute_index(by_date: dict) -> list[dict]:
     """Chain per-date cohort medians into a series, oldest first.
 
@@ -391,22 +403,23 @@ def compute_index(by_date: dict) -> list[dict]:
     return series
 
 
-def build_index(scope: str, scope_id: str | None = None, *, segments: dict | None = None) -> int:
+def build_index(scope: str, scope_id: str | None = None, *, by_date: dict | None = None) -> int:
     """Recompute and persist one scope's whole series. Returns rows written.
 
     Full rebuild, not incremental append: the series is chained, so a corrected
     snapshot changes every value after it.
 
-    ``segments`` is passed straight through so a caller rebuilding every segment
-    of an axis resolves membership once instead of once per segment.
+    ``by_date`` is the scope's cohort series when the caller already holds it.
     """
-    series = compute_index(cohort_series(scope, scope_id, segments=segments))
-    MarketIndex.objects.filter(scope=scope, scope_id=scope_id).delete()
-    if not series:
-        return 0
-    MarketIndex.objects.bulk_create(
+    series = compute_index(cohort_series(scope, scope_id) if by_date is None else by_date)
+    # Same end state as delete-then-insert, but only changed points are
+    # written. A new day changes the tail of a series, not its history, and the
+    # old full rewrite made 78M inserts to keep 66k rows.
+    sync_rows(
+        MarketIndex,
         [MarketIndex(scope=scope, scope_id=scope_id, **row) for row in series],
-        batch_size=500,
+        key=("scope", "scope_id", "date"),
+        existing=MarketIndex.objects.filter(scope=scope, scope_id=scope_id).order_by(),
     )
     return len(series)
 
