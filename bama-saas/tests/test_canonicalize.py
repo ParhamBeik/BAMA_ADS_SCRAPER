@@ -77,6 +77,14 @@ def test_image_sweep_hides_a_dead_cover_and_restores_a_revived_one(make_payload,
     assert {"alive001", "flaky001"} <= visible, "an unknown answer must hide nothing"
     assert Ad.objects.get(code="flaky001").image_checked_at is None
 
+    # Still dead on the next check: checked again, dead since the first time.
+    first = Ad.objects.get(code="dead0001")
+    Ad.objects.update(image_checked_at=None)
+    image_sweep()
+    again = Ad.objects.get(code="dead0001")
+    assert again.image_dead_at == first.image_dead_at
+    assert again.image_checked_at > first.image_checked_at
+
     answers["dead0001"] = "alive"
     Ad.objects.update(image_checked_at=None)
     image_sweep()

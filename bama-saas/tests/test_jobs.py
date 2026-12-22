@@ -1477,3 +1477,28 @@ def test_health_forwarding_shows_the_proxy_when_the_hop_count_is_too_low(
         assert body["resolved_ident"] == "172.18.0.4"
     finally:
         api_settings.reload()
+
+
+@pytest.mark.django_db
+def test_mark_inactive_looks_up_evidence_only_when_an_ad_has_left():
+    """Most ticks nothing has left, and the two lookups cost seconds each."""
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from apps.jobs.jobs import mark_inactive
+
+    now = timezone.now()
+    Ad.objects.create(code="here0001", current_price=1, publish_at=now,
+                      first_seen_at=now, last_seen_at=now)
+    with CaptureQueriesContext(connection) as ctx:
+        assert mark_inactive(days=2)["marked"] == 0
+    assert len(ctx.captured_queries) == 1
+
+    Ad.objects.create(code="gone0001", current_price=1, publish_at=now,
+                      first_seen_at=now - timedelta(days=9),
+                      last_seen_at=now - timedelta(days=5))
+    Ad.objects.create(code="new00001", current_price=1, publish_at=now, first_seen_at=now,
+                      last_seen_at=now, reposted_from_id="gone0001")
+    assert mark_inactive(days=2)["marked"] == 1
+    gone = Ad.objects.get(code="gone0001")
+    assert (gone.status, gone.likely_reason) == (Ad.Status.REMOVED, Ad.Reason.REPOSTED)

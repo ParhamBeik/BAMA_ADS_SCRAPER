@@ -1108,7 +1108,9 @@ def arrivals(*, days: int = 30, limit: int = 10) -> dict:
     meta: dict = {}
     for model_id, model_name, brand_name, new_count in snapshots.filter(
         date__gte=cutoff
-    ).values_list("model_id", "model__name_fa", "model__brand__name_fa", "new_count"):
+    ).order_by().values_list(
+        "model_id", "model__name_fa", "model__brand__name_fa", "new_count"
+    ):
         new_by_model[model_id] += new_count or 0
         meta.setdefault(model_id, (model_name, brand_name))
 
@@ -1125,7 +1127,7 @@ def arrivals(*, days: int = 30, limit: int = 10) -> dict:
     if not ranked:
         return {"available": False, "reason": "insufficient_listings",
                 "window_days": days}
-    ranked.sort(key=lambda r: r["new_listings"], reverse=True)
+    ranked.sort(key=lambda r: (-r["new_listings"], r["model_id"]))
     ranked = ranked[:limit]
     # "On the market now" is the Cars list's own count, the same population
     # the reader lands on when they tap through. It used to be the last daily
