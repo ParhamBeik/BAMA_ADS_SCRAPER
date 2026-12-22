@@ -1048,9 +1048,9 @@ def test_a_cohort_keeps_its_price_band_as_its_price_moves(cohorts):
     # Cut out of the market series, it is the same series.
     market = cohort_series(MarketIndex.Scope.MARKET)
     for band in ("p0", "p1"):
-        assert cohort_series(MarketIndex.Scope.PRICE_BAND, band, segments=segments,
-                             market=market) == cohort_series(
-            MarketIndex.Scope.PRICE_BAND, band, segments=segments)
+        assert R.segment_series(
+            market, segments, MarketIndex.Scope.PRICE_BAND, band,
+        ) == cohort_series(MarketIndex.Scope.PRICE_BAND, band, segments=segments)
 
 
 @pytest.mark.django_db

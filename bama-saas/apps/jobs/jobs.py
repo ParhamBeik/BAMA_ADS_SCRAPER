@@ -612,7 +612,7 @@ def market_index() -> dict:
     # are built from it. Each used to read the whole table for itself, 18 times
     # a run.
     market = research.cohort_series(MarketIndex.Scope.MARKET)
-    points = build_index(MarketIndex.Scope.MARKET, None, market=market)
+    points = build_index(MarketIndex.Scope.MARKET, None, by_date=market)
     scopes = 1
     for slug in eligible("model__brand__slug"):
         points += build_index(MarketIndex.Scope.BRAND, slug)
@@ -638,7 +638,8 @@ def market_index() -> dict:
                 # one or two cars pretending to be a segment.
                 if cohorts < MIN_SCOPE_COHORTS:
                     continue
-                points += build_index(axis, key, segments=segments, market=market)
+                points += build_index(
+                    axis, key, by_date=research.segment_series(market, segments, axis, key))
                 scopes += 1
 
     return {"scopes": scopes, "points": points}
