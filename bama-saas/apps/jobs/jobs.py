@@ -206,14 +206,19 @@ def mark_inactive(*, days: int | None = None,
     stale = Ad.objects.filter(
         status__in=(Ad.Status.ACTIVE, Ad.Status.UNVERIFIED), last_seen_at__lt=cutoff
     )
-    expiry_days = _expiry_threshold_days()
-    reposted = set(
-        Ad.objects.filter(reposted_from__in=stale.values("code"))
-        .values_list("reposted_from_id", flat=True)
-    )
+    # Which ads first, evidence about them second: on most ticks nothing has
+    # left, and both lookups below cost about a second each.
+    gone = list(stale.only("code", "first_seen_at", "last_seen_at").order_by())
+    expiry_days = _expiry_threshold_days() if gone else None
+    reposted: set[str] = set()
+    for i in range(0, len(gone), 1000):
+        reposted.update(
+            Ad.objects.filter(reposted_from_id__in=[ad.code for ad in gone[i:i + 1000]])
+            .order_by().values_list("reposted_from_id", flat=True)
+        )
 
     updates, reasons = [], defaultdict(int)
-    for ad in stale.only("code", "first_seen_at", "last_seen_at").iterator(chunk_size=1000):
+    for ad in gone:
         ad.status = Ad.Status.REMOVED
         ad.removed_at = ad.last_seen_at
         ad.likely_reason, ad.reason_confidence = _infer_reason(ad, expiry_days, reposted)
@@ -312,6 +317,7 @@ def link_reposts(*, window_days: int = REPOST_WINDOW_DAYS) -> dict:
     since = timezone.now() - timedelta(days=window_days)
     candidates = list(
         Ad.objects.filter(first_seen_at__gte=since, reposted_from__isnull=True)
+        .order_by()  # each candidate is matched on its own
         .values_list("code", "listing_fingerprint", "first_seen_at", "model_id", "year")
     )
     if not candidates:
@@ -440,8 +446,11 @@ def sync_episodes(*, limit: int | None = None, full: bool = False) -> dict:
     """
     report = {"opened": 0, "reopened": 0, "closed": 0}
     now = timezone.now()
-    open_by_ad = {e.ad_id: e for e in ListingEpisode.objects.filter(ended_at__isnull=True)}
-    known = set(ListingEpisode.objects.values_list("ad_id", flat=True))
+    # No order: an ad has at most one open episode, and the model's default
+    # order sorts through a join to the ads.
+    open_by_ad = {e.ad_id: e for e in ListingEpisode.objects
+                  .filter(ended_at__isnull=True).order_by()}
+    known = set(ListingEpisode.objects.order_by().values_list("ad_id", flat=True))
 
     ads = Ad.objects.all().only(
         "code", "status", "first_seen_at", "last_seen_at", "removed_at", "current_price",
@@ -456,8 +465,7 @@ def sync_episodes(*, limit: int | None = None, full: bool = False) -> dict:
             | Q(code__in=open_by_ad.keys())
             | Q(removed_at__gte=last_sync)
         )
-    if limit:
-        ads = ads[:limit]
+    ads = ads[:limit] if limit else ads.order_by()
 
     to_create, to_update = [], []
     for ad in ads.iterator(chunk_size=1000):
@@ -1208,7 +1216,10 @@ def image_sweep(*, limit: int = IMAGE_SWEEP_BATCH) -> dict:
         .only("code", "primary_image_url", "image_urls", "image_dead_at")[:limit]
     )
     counts: Counter = Counter()
-    to_update: list[Ad] = []
+    # Codes by what the check means for the row.
+    alive: list[str] = []
+    newly_dead: list[str] = []
+    still_dead: list[str] = []
     streak = 0
     stopped = False
     with ThreadPoolExecutor(max_workers=_IMAGE_SWEEP_WORKERS) as pool:
@@ -1216,7 +1227,6 @@ def image_sweep(*, limit: int = IMAGE_SWEEP_BATCH) -> dict:
             chunk = ads[i:i + _IMAGE_SWEEP_CHUNK]
             urls = [ad.primary_image_url or next(iter(ad.image_urls or []), "") for ad in chunk]
             verdicts = list(pool.map(cover_status, urls))
-            checked_at = timezone.now()
             for ad, verdict in zip(chunk, verdicts, strict=True):
                 counts[verdict] += 1
                 if verdict == "unknown":
@@ -1227,13 +1237,22 @@ def image_sweep(*, limit: int = IMAGE_SWEEP_BATCH) -> dict:
                         break
                     continue
                 streak = 0
-                ad.image_checked_at = checked_at
-                ad.image_dead_at = None if verdict == "alive" else (ad.image_dead_at or checked_at)
-                to_update.append(ad)
+                if verdict == "alive":
+                    alive.append(ad.code)
+                else:
+                    (still_dead if ad.image_dead_at else newly_dead).append(ad.code)
             if stopped:
                 break
-    if to_update:
-        Ad.objects.bulk_update(to_update, ["image_checked_at", "image_dead_at"], batch_size=200)
+    # Three plain updates instead of one CASE branch per row: the rows of a group
+    # all get the same values, and the CASE form took 5 s per 200 rows.
+    checked_at = timezone.now()
+    for codes, values in (
+        (alive, {"image_dead_at": None}),
+        (newly_dead, {"image_dead_at": checked_at}),
+        (still_dead, {}),
+    ):
+        if codes:
+            Ad.objects.filter(code__in=codes).update(image_checked_at=checked_at, **values)
     return dict(counts)
 
 
