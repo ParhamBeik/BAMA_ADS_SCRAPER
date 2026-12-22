@@ -1,18 +1,9 @@
-"""Tests for Wave 7 train_top_models ML availability guard."""
+"""Tests for the hyperparameter search and where it is (not) scheduled."""
 from __future__ import annotations
 
 from unittest.mock import patch
 
 from apps.ml import train
-
-
-def test_train_top_models_refuses_cleanly_when_ml_unavailable():
-    with patch.object(train.registry, "ML_AVAILABLE", False), patch.object(
-        train.registry, "ML_UNAVAILABLE_REASON", "ml paused"
-    ):
-        res = train.train_top_models()
-    assert res["trained"] is False
-    assert res["reason"] == "ml_unavailable"
 
 
 def test_run_hpo_search_refuses_when_ml_unavailable():
@@ -50,3 +41,14 @@ def test_hpo_cadence_wired_in_pipeline():
     assert "ml_hpo" in pipeline.JOBS
     assert pipeline.CADENCES["hpo"] == ("ml_hpo",)
     assert pipeline.STEP_ORDER.index("ml_train") < pipeline.STEP_ORDER.index("ml_score")
+
+
+def test_the_training_loop_does_not_search_by_default():
+    """139 searches from 15 to 22 December 2026 took 149 hours and improved
+    nothing, so the loop trains only. ``BAMA_HPO_EVERY`` turns the search on."""
+    from pathlib import Path
+
+    script = (Path(__file__).parent.parent / "deploy" / "train.sh").read_text()
+    assert 'HPO_EVERY="${BAMA_HPO_EVERY:-0}"' in script
+    assert '[ "$HPO_EVERY" -gt 0 ]' in script
+    assert "top_models" not in train.TRAINERS
