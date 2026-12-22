@@ -597,6 +597,21 @@ def test_turnover_excludes_departures_after_the_window(episode_model):
 
 
 @pytest.mark.django_db
+def test_turnover_ties_break_by_model_not_by_row_order(episode_model):
+    first, brand = episode_model
+    second = Model.objects.create(brand=brand, name_fa="هم‌رتبه")
+    now = timezone.now()
+    # The later model's rows go in first, so row order alone would rank it first.
+    for model in (second, first):
+        for i in range(20):
+            ad = _ad(model, f"tie{model.pk}-{i}", brand=brand)
+            _episode(ad, started=now - timedelta(days=60), ended=now - timedelta(days=40))
+
+    assert [r["model_id"] for r in turnover(days=30)["fastest"]] == [first.pk, second.pk]
+    assert [r["model_id"] for r in turnover(days=30, limit=1)["fastest"]] == [first.pk]
+
+
+@pytest.mark.django_db
 def test_turnover_does_not_count_bamas_30_day_expiry_as_an_exit(episode_model):
     """Bama expires every listing at 30 days, so a 30-day window read 100% for
     every model. The window stops at 21 days, clear of the expiry."""
