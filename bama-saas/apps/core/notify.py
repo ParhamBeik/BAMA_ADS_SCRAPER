@@ -6,8 +6,9 @@ ads itself would be a second implementation of the number the site shows.
 Two rules keep it quiet enough to stay switched on: a listing is announced once
 ever (``NotifiedAd``), and nothing is sent below the configured discount *and*
 peer count. Telegram is reached with ``requests``, already a crawler dependency
-— no bot library, no queue, no retry daemon. A missed message is recoverable by
-the deal board still showing the car.
+— no bot library, no queue, no retry daemon. While Telegram cannot be reached,
+sending pauses (`telegram_paused`) and whatever was not delivered stays pending:
+nothing is marked sent until Telegram confirms it.
 """
 
 from __future__ import annotations
@@ -19,17 +20,27 @@ from datetime import timedelta
 
 import requests
 from django.conf import settings
+from django.core.cache import cache
 from django.db.models import Q
 from django.utils import timezone
 
 from apps.core.filters import car_scope_q
-from apps.core.models import DealScoreCache, NotifiedAd, NotifierSettings
+from apps.core.models import Ad, DealScoreCache, NotifiedAd, NotifierSettings
 from apps.core.quality import exclude_unclear_price, verified_by_ad
 
 log = logging.getLogger("bama.notify")
 
 TELEGRAM_URL = "https://api.telegram.org/bot{token}/sendMessage"
 REQUEST_TIMEOUT = 10
+
+# How long to leave Telegram alone after it could not be reached. Doubles on
+# every further failure up to the cap, and one confirmed send resets it. Kept in
+# the cache because each job is its own process; losing it to an eviction only
+# costs one extra attempt.
+PAUSE_FIRST = 15 * 60
+PAUSE_MAX = 60 * 60
+PAUSE_KEY = "notify:telegram:paused"
+PAUSE_LENGTH_KEY = "notify:telegram:pause-length"
 
 # One tick's worth. A backlog this large means something changed structurally
 # (fresh install, threshold lowered); dumping hundreds of messages into a chat
@@ -234,10 +245,36 @@ def format_message(row: DealScoreCache) -> str:
     return "\n".join(lines)
 
 
+def telegram_paused() -> bool:
+    """Whether a recent failure says not to try again yet."""
+    return bool(cache.get(PAUSE_KEY))
+
+
+def _pause_telegram() -> int:
+    length = min((cache.get(PAUSE_LENGTH_KEY) or PAUSE_FIRST / 2) * 2, PAUSE_MAX)
+    cache.set(PAUSE_KEY, True, length)
+    # Outlives the pause itself, so the attempt after it still knows how long
+    # the last one was.
+    cache.set(PAUSE_LENGTH_KEY, length, PAUSE_MAX * 3)
+    return int(length)
+
+
+def _service_is_down(exc: requests.RequestException) -> bool:
+    """Unreachable or overloaded, as opposed to refusing this one message.
+
+    A 400 or 403 is about one text or one chat. Pausing on it would let a single
+    user who blocked the bot silence everybody else's alerts.
+    """
+    status = getattr(exc.response, "status_code", None)
+    return status is None or status == 429 or status >= 500
+
+
 def send_telegram(text: str, chat_id: str) -> bool:
     token = settings.BAMA_TELEGRAM_TOKEN
     if not token or not chat_id:
         log.warning("notify: telegram not configured (token/chat_id missing)")
+        return False
+    if telegram_paused():
         return False
     try:
         response = requests.post(
@@ -247,13 +284,18 @@ def send_telegram(text: str, chat_id: str) -> bool:
             timeout=REQUEST_TIMEOUT,
         )
         response.raise_for_status()
-        return True
     except requests.RequestException as exc:
         # A failed send must not mark the ad notified, and must not take the
         # pipeline down. RequestException text can contain the credential-bearing
         # request URL, so log only the safe exception class.
-        log.warning("notify: telegram send failed: %s", type(exc).__name__)
+        if _service_is_down(exc):
+            log.warning("notify: telegram send failed: %s, next try in %d min",
+                        type(exc).__name__, _pause_telegram() // 60)
+        else:
+            log.warning("notify: telegram send failed: %s", type(exc).__name__)
         return False
+    cache.delete(PAUSE_LENGTH_KEY)
+    return True
 
 
 def format_delivery_alert(delivery) -> str:
@@ -275,6 +317,10 @@ def format_delivery_alert(delivery) -> str:
 # written too loosely — 2% off anything — would otherwise deliver hundreds on
 # its first run and the feed would be useless from the moment it was created.
 MAX_PER_USER_PER_RUN = 12
+
+# How long an undelivered Telegram alert stays worth sending. Long enough to
+# outlast an outage of days; cars no longer for sale are dropped, not sent late.
+ALERT_RETRY_DAYS = 7
 
 
 def deliver_alerts(*, dry_run: bool = False) -> dict:
@@ -361,17 +407,20 @@ def send_alerts(*, dry_run: bool = False, max_send: int = MAX_PER_RUN) -> dict:
     """Retry unsent per-user Telegram alerts without rebuilding the feed."""
     from apps.accounts.models import AlertDelivery
 
-    since = timezone.now() - timedelta(hours=24)
+    since = timezone.now() - timedelta(days=ALERT_RETRY_DAYS)
     pending_qs = AlertDelivery.objects.filter(
         telegram_sent=False,
         rule__telegram_chat_id__gt="",
         created_at__gte=since,
+        ad__status=Ad.Status.ACTIVE,
     ).select_related("ad", "rule").order_by("-created_at")
     pending_count = pending_qs.count()
     sent = 0
     for delivery in pending_qs[:max_send]:
         if dry_run:
             sent += 1
+        elif telegram_paused():
+            break
         elif send_telegram(format_delivery_alert(delivery), delivery.rule.telegram_chat_id):
             delivery.telegram_sent = True
             delivery.save(update_fields=["telegram_sent"])
@@ -414,9 +463,9 @@ def send_health_alert(*, newly_red: list, recovered: list[str],
     """Tell the operator chat that crawl health changed state.
 
     Routed to the operator singleton's chat and gated on `enabled`, the same
-    switch the deal feed uses: one place to go quiet, not two. Unlike a deal, a
-    health alert is not recorded as delivered — there is nothing to de-duplicate
-    against, because the transition itself only happens once.
+    switch the deal feed uses: one place to go quiet, not two. ``pending`` says
+    the message was meant to go out and did not, so `health()` keeps the change
+    and announces it on a later run.
     """
     if not (newly_red or recovered):
         return {"changed": 0, "sent": 0}
@@ -428,7 +477,8 @@ def send_health_alert(*, newly_red: list, recovered: list[str],
         return {"changed": len(newly_red) + len(recovered), "sent": 0, "dry_run": True}
     sent = send_telegram(format_health_alert(newly_red, recovered),
                          cfg.telegram_chat_id)
-    return {"changed": len(newly_red) + len(recovered), "sent": int(sent)}
+    return {"changed": len(newly_red) + len(recovered), "sent": int(sent),
+            "pending": not sent}
 
 
 def notify_deals(*, dry_run: bool = False) -> dict:
@@ -441,6 +491,8 @@ def notify_deals(*, dry_run: bool = False) -> dict:
     for row in rows:
         if dry_run:
             continue
+        if telegram_paused():
+            break
         if send_telegram(format_message(row), cfg.telegram_chat_id):
             # Recorded only on a confirmed send, so a Telegram outage retries
             # next tick instead of swallowing the listing forever.

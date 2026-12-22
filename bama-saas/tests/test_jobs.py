@@ -1026,6 +1026,32 @@ def test_a_check_going_red_is_announced_once(_health_alerts):
 
 
 @pytest.mark.django_db
+def test_a_change_that_could_not_be_sent_is_announced_later(monkeypatch):
+    """During a Telegram outage the red= token moves on, so without told= the
+    one message about a new failure would be lost for good."""
+    from apps.jobs import health as J
+
+    tried, reachable = [], []
+
+    def deliver(*, newly_red, recovered, dry_run=False):
+        tried.append(([c["name"] for c in newly_red], recovered))
+        return {"changed": 1, "sent": int(bool(reachable)), "pending": not reachable}
+
+    monkeypatch.setattr(J, "deliver_health_alert", deliver)
+    red = J.Check("upstream_outage", False, "bama.ir failed 3 fetch(es).")
+    green = J.Check("upstream_outage", True, "bama.ir is answering.")
+    with patch.object(J, "run_checks", return_value=[green]):
+        P.run(steps=["health"])
+    with patch.object(J, "run_checks", return_value=[red]):
+        P.run(steps=["health"])      # not delivered
+        P.run(steps=["health"])      # not delivered
+        reachable.append(True)
+        P.run(steps=["health"])      # delivered
+        P.run(steps=["health"])      # nothing left to say
+    assert tried == [(["upstream_outage"], [])] * 3
+
+
+@pytest.mark.django_db
 def test_recovery_is_announced_too(_health_alerts):
     """Half a monitor is one that only ever tells you things are getting worse."""
     from apps.jobs import health as J
