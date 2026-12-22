@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
+from unittest.mock import patch
 
 import pytest
 from django.db import connection
+from django.db.models import QuerySet
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
-from apps.core.models import Ad, DealScoreCache, MarketIndex
+from apps.core.models import Ad, Brand, DealScoreCache, MarketIndex, Model
+from apps.core.pricing import _stored_scores
 from apps.core.sync import sync_rows
 
 D0, D1, D2 = date(2026, 11, 1), date(2026, 11, 2), date(2026, 11, 3)
@@ -81,3 +84,48 @@ def test_json_tuples_compare_equal_to_the_lists_they_come_back_as():
     result = sync_rows(DealScoreCache, rows(), key=("ad_id",),
                        existing=DealScoreCache.objects.all())
     assert result["unchanged"] == 1
+
+
+def _points(n, value):
+    return [MarketIndex(scope="market", scope_id=None, date=D0 + timedelta(days=i),
+                        index_value=value) for i in range(n)]
+
+
+@pytest.mark.django_db
+def test_updates_go_out_in_chunks_and_a_failure_undoes_all_of_them():
+    """`bulk_update` prepares every batch it is given in memory before writing."""
+    _sync(_points(5, 100.0))
+    real, sizes = QuerySet.bulk_update, []
+
+    def fail_on_the_last(self, objs, *args, **kwargs):
+        sizes.append(len(objs))
+        if len(sizes) == 3:
+            raise RuntimeError("connection lost")
+        return real(self, objs, *args, **kwargs)
+
+    existing = MarketIndex.objects.order_by("date")
+    rows = _points(5, 200.0)
+    with patch.object(QuerySet, "bulk_update", fail_on_the_last), \
+            pytest.raises(RuntimeError):
+        sync_rows(MarketIndex, rows, key=("scope", "scope_id", "date"),
+                  existing=existing, batch_size=2)
+    assert sizes == [2, 2, 1]
+    assert set(MarketIndex.objects.values_list("index_value", flat=True)) == {100.0}
+
+
+@pytest.mark.django_db
+def test_stored_scores_finds_moved_ads_once_and_skips_the_second_query():
+    now = timezone.now()
+    brand = Brand.objects.create(slug="syncbrand", name_fa="برند")
+    here, there = (Model.objects.create(brand=brand, name_fa=n) for n in ("یک", "دو"))
+    for code, model in (("here", here), ("moved", there), ("other", there)):
+        Ad.objects.create(code=code, brand=brand, model=model, current_price=1,
+                          publish_at=now, last_seen_at=now)
+        DealScoreCache.objects.create(ad_id=code, score=1.0, components={})
+
+    with CaptureQueriesContext(connection) as ctx:
+        assert [r.ad_id for r in _stored_scores(here.pk, ["here"])] == ["here"]
+    assert len(ctx.captured_queries) == 1
+    rows = _stored_scores(here.pk, ["here", "moved", "never-scored"])
+    assert sorted(r.ad_id for r in rows) == ["here", "moved"]
+    assert len(_stored_scores(None, [])) == 3

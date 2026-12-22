@@ -20,7 +20,7 @@ import json
 import math
 
 from django.core.serializers.json import DjangoJSONEncoder
-from django.db import models
+from django.db import models, transaction
 from django.utils import timezone
 
 
@@ -80,20 +80,25 @@ def sync_rows(model, rows, *, key, existing, batch_size: int = 500) -> dict[str,
             new.pk = old.pk
             to_update.append(new)
 
-    if gone:
-        model.objects.filter(pk__in=gone).delete()
-    if to_update:
-        # `bulk_update` does not run `pre_save`, so `auto_now` is set by hand.
-        if auto_now:
+    if gone or to_update or to_create:
+        # One transaction for all three, so a reader never sees half a rebuild
+        # and a failure leaves the old rows. Not every caller opens its own.
+        with transaction.atomic():
+            if gone:
+                model.objects.filter(pk__in=gone).delete()
+            # `bulk_update` does not run `pre_save`, so `auto_now` is set by hand.
             now = timezone.now()
             for obj in to_update:
                 for f in auto_now:
                     setattr(obj, f.attname, now)
-        model.objects.bulk_update(
-            to_update, [f.name for f in compared + auto_now], batch_size=batch_size,
-        )
-    if to_create:
-        model.objects.bulk_create(to_create, batch_size=batch_size)
+            # One call per chunk: `bulk_update` builds the SQL of *every* batch
+            # before it runs the first, about 500 MB for the 34k predictions a
+            # model promotion rewrites.
+            names = [f.name for f in compared + auto_now]
+            for i in range(0, len(to_update), batch_size):
+                model.objects.bulk_update(to_update[i:i + batch_size], names)
+            if to_create:
+                model.objects.bulk_create(to_create, batch_size=batch_size)
 
     return {
         "created": len(to_create),
