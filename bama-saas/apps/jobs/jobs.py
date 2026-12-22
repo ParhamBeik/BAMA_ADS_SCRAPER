@@ -770,7 +770,7 @@ def ml_train(*, only: str | None = None) -> dict:
 
 
 def ml_hpo() -> dict:
-    """Run bounded LightGBM hyperparameter search and top-60 per-model sub-models."""
+    """Run bounded LightGBM hyperparameter search (by hand, not scheduled)."""
     from apps.ml.train import run_hpo_cycle
 
     return run_hpo_cycle()

@@ -1461,86 +1461,10 @@ def run_hpo_search(*, max_trials: int = 12) -> dict:
     }
 
 
-def train_top_models(*, top_k: int = 60, min_rows: int = 200) -> dict:
-    """Train per-model LightGBM quantile sub-models for the top-K volume cars."""
-    if not registry.ML_AVAILABLE:
-        return _refusal("top_models", "ml_unavailable", detail=registry.ML_UNAVAILABLE_REASON)
-    from collections import Counter
-    from pathlib import Path
-
-    import joblib
-    import lightgbm as lgb
-    import numpy as np
-    from django.conf import settings
-
-    rows = _rows(_population())
-    counts = Counter(r["model_id"] for r in rows if r.get("model_id"))
-    top_ids = [mid for mid, cnt in counts.most_common(top_k) if cnt >= min_rows]
-    if not top_ids:
-        return _refusal("top_models", "insufficient_cohort_rows", top_k=top_k)
-
-    best_hp = load_best_hparams("price") or {}
-    lr = float(best_hp.get("learning_rate", 0.03))
-    leaves = int(best_hp.get("num_leaves", 31))
-    min_child = int(best_hp.get("min_child_samples", 25))
-    colsample = float(best_hp.get("colsample_bytree", 0.8))
-    reg_lam = float(best_hp.get("reg_lambda", 1.0))
-
-    bundles = {}
-    for mid in top_ids:
-        sub = [r for r in rows if r["model_id"] == mid]
-        fit_all, holdout = time_split(sub)
-        fit_rows, valid_rows = time_split(fit_all, fraction=VALIDATION_FRACTION)
-        if len(fit_rows) < 140 or len(valid_rows) < 25 or len(holdout) < 25:
-            continue
-        spec = features.fit_spec(fit_rows)
-        x_fit, _ = features.build(fit_rows, spec)
-        x_val, _ = features.build(valid_rows, spec)
-        x_hold, _ = features.build(holdout, spec)
-        y_fit = np.log(np.array([r["current_price"] for r in fit_rows], dtype=np.float64))
-        y_val = np.log(np.array([r["current_price"] for r in valid_rows], dtype=np.float64))
-        actual = [float(r["current_price"]) for r in holdout]
-        boosters = {}
-        for alpha in QUANTILES:
-            m = lgb.LGBMRegressor(
-                objective="quantile", alpha=alpha,
-                n_estimators=800, learning_rate=lr, num_leaves=leaves,
-                min_child_samples=min_child, subsample=0.9, subsample_freq=1,
-                colsample_bytree=colsample, reg_lambda=reg_lam, verbose=-1, n_jobs=2,
-            )
-            m.fit(
-                x_fit, y_fit, categorical_feature=spec.categorical_indices,
-                eval_X=x_val, eval_y=y_val, eval_metric="quantile",
-                callbacks=[lgb.early_stopping(EARLY_STOPPING_ROUNDS, verbose=False)],
-            )
-            boosters[str(alpha)] = m
-        p50 = list(np.exp(boosters["0.5"].predict(x_hold)))
-        pinball = metrics.pinball_loss(actual, p50, 0.5)
-        bundles[mid] = {
-            "spec": spec,
-            "boosters": boosters,
-            "pinball_p50": pinball,
-            "rows": len(sub),
-        }
-
-    if not bundles:
-        return _refusal("top_models", "no_eligible_cohorts")
-    out_dir = Path(settings.ML_ARTIFACT_DIR)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    joblib.dump(bundles, out_dir / "top_models.joblib", compress=3)
-    return {
-        "model": "top_models",
-        "trained": True,
-        "cohorts": len(bundles),
-        "model_ids": sorted(bundles),
-    }
-
-
 def run_hpo_cycle() -> dict:
-    """Run bounded HPO search followed by top-60 per-model quantile sub-models."""
-    hpo = run_hpo_search(max_trials=12)
-    top = train_top_models(top_k=60, min_rows=200)
-    return {"hpo": hpo, "top_models": top}
+    """One bounded hyperparameter search. Run by hand, not on a schedule: see
+    ``deploy/train.sh`` for why the loop stopped calling it."""
+    return {"hpo": run_hpo_search(max_trials=12)}
 
 
 TRAINERS = {
@@ -1549,7 +1473,6 @@ TRAINERS = {
     "anomaly": train_anomaly,
     "model_text": train_model_text,
     "value_tier": train_value_tiers,
-    "top_models": train_top_models,
 }
 
 
