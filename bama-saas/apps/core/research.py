@@ -1058,7 +1058,9 @@ def turnover(*, days: int = 30, limit: int = 10) -> dict:
         return {"available": False, "reason": "insufficient_episodes",
                 "window_days": days, "required": TURNOVER_MIN_EPISODES}
 
-    ranked.sort(key=lambda r: r["left_pct"], reverse=True)
+    # The id breaks ties: the rows arrive in no set order, so tied models would
+    # otherwise swap places, or drop off the list, from one refresh to the next.
+    ranked.sort(key=lambda r: (-r["left_pct"], r["model_id"]))
     return {
         "available": True,
         "window_days": days,
