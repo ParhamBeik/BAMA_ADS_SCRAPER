@@ -35,6 +35,9 @@ const ModelExplorer = lazy(() =>
   import("./pages/ModelExplorer").then((m) => ({ default: m.ModelExplorer })),
 );
 const Signup = lazy(() => import("./pages/Signup").then((m) => ({ default: m.Signup })));
+const ResetPassword = lazy(() =>
+  import("./pages/ResetPassword").then((m) => ({ default: m.ResetPassword })),
+);
 const Mine = lazy(() => import("./pages/Mine").then((m) => ({ default: m.Mine })));
 const ListingDetail = lazy(() =>
   import("./pages/ListingDetail").then((m) => ({ default: m.ListingDetail })),
@@ -121,6 +124,10 @@ function AuthRoutes() {
         <Route
           path="/signup"
           element={<><AuthHeader to="/login" label="ورود" /><Lazy><Signup /></Lazy></>}
+        />
+        <Route
+          path="/reset-password"
+          element={<><AuthHeader to="/login" label="ورود" /><Lazy><ResetPassword /></Lazy></>}
         />
         {/* Public, and deliberately the only gated-looking route that is.
             It publishes how every number on the site is produced, including
@@ -232,6 +239,8 @@ function AppShell() {
               the link the reader actually asked for gets resumed. */}
           <Route path="/login" element={<ResumeOrHome />} />
           <Route path="/signup" element={<ResumeOrHome />} />
+          {/* A mailed link has to work in a browser that is still signed in. */}
+          <Route path="/reset-password" element={<Lazy><ResetPassword /></Lazy>} />
           <Route path="*" element={<NotFoundOrResume />} />
         </Routes>
       </main>

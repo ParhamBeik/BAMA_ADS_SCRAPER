@@ -173,6 +173,15 @@ services:
     logging: *logging
     environment:
       <<: *django-env
+      # Password reset mail. Here and not in the shared block, because no other
+      # service sends it and none needs the password. Optional: reset stays off
+      # until every one but the port has a value (config/settings.py).
+      EMAIL_HOST: ${EMAIL_HOST:-}
+      EMAIL_PORT: ${EMAIL_PORT:-587}
+      EMAIL_HOST_USER: ${EMAIL_HOST_USER:-}
+      EMAIL_HOST_PASSWORD: ${EMAIL_HOST_PASSWORD:-}
+      DEFAULT_FROM_EMAIL: ${DEFAULT_FROM_EMAIL:-}
+      SITE_URL: ${SITE_URL:-}
     # `:ro` on the artifacts, and it is load-bearing rather than tidiness. A web
     # worker that can overwrite a model file can change what every reader is
     # told without a deploy, a migration or a registry row — and the registry is
