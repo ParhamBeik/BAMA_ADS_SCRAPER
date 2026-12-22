@@ -5,23 +5,22 @@
  * panel. One unified mode bar now picks the population; the filters live in
  * the URL, so they carry across when it switches.
  */
-import { useMlEnabled } from "../auth";
-import { Deals, DEAL_TABS, NotifierPanel } from "./Deals";
+import { Deals, DEAL_TABS } from "./Deals";
 import { Explorer } from "./Explorer";
 import { useFilters } from "../filters";
 import { Tabs, TabsList, TabsTrigger } from "../components/ui/tabs";
 
 export function Cars() {
   const filters = useFilters();
-  const mlEnabled = useMlEnabled();
   const dealsOnly = filters.get("deals") === "1";
-  const dealTabs = mlEnabled ? DEAL_TABS : DEAL_TABS.filter((t) => t.id !== "ml");
+  const dealTabs = DEAL_TABS.filter((t) => t.id === "top" || t.id === "all");
   const rawBand = filters.get("band");
   const band = dealTabs.some((t) => t.id === rawBand) ? rawBand! : "top";
   const activeMode = dealsOnly ? band : "ads";
 
   return (
     <div className="stack">
+      <h1 className="sr-only">خودروها</h1>
       <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <Tabs
           className="min-w-0"
@@ -44,11 +43,6 @@ export function Cars() {
             ))}
           </TabsList>
         </Tabs>
-        {dealsOnly && (
-          <div className="shrink-0 self-end sm:self-auto">
-            <NotifierPanel />
-          </div>
-        )}
       </div>
       {dealsOnly ? <Deals /> : <Explorer />}
     </div>

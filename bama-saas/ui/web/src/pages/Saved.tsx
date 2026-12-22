@@ -14,7 +14,7 @@
  * a drop had genuinely been recorded.
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Trash2, TrendingDown } from "lucide-react";
+import { Bell, Trash2, TrendingDown } from "lucide-react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
 import type { Paginated } from "../api";
@@ -125,14 +125,16 @@ export function Saved() {
             // states the same move, with a sign and a magnitude. Its header is
             // `sr-only`, so nothing is announced and then hidden.
             data.results.length ? (
-              <Table head={["خودرو", "تغییر 30 روز", <span key="sp" className="sr-only hide-narrow">روند</span>, <span key="rm" className="sr-only">توقف دنبال کردن</span>]}>
+              <Table head={["خودرو", "تغییر 30 روز", <span key="sp" className="sr-only hide-narrow">روند</span>, <span key="al" className="sr-only">ساخت هشدار</span>, <span key="rm" className="sr-only">توقف دنبال کردن</span>]}>
                 {data.results.map((row) => {
                   const dir = directionOf(row.change_pct);
+                  const modelId = new URLSearchParams(row.analyse_path.split("?")[1] ?? "").get("model");
+                  const label = followedLabel(row);
                   return (
                     <tr key={row.id}>
                       <td>
                         <Link to={row.analyse_path}>
-                          <Fa>{followedLabel(row)}</Fa>
+                          <Fa>{label}</Fa>
                         </Link>
                       </td>
                       <td className={`num ${dir === "up" ? "up" : dir === "down" ? "down" : ""}`}>
@@ -140,6 +142,17 @@ export function Saved() {
                       </td>
                       <td className="hide-narrow">
                         <Sparkline values={row.spark} direction={dir} />
+                      </td>
+                      <td className="num">
+                        {modelId && (
+                          <Link
+                            to={`/mine?tab=alerts&model=${modelId}&label=${encodeURIComponent(label)}`}
+                            aria-label={`ساخت هشدار برای ${label}`}
+                            title="ساخت هشدار"
+                          >
+                            <Bell size={13} />
+                          </Link>
+                        )}
                       </td>
                       <td className="num">
                         <button
