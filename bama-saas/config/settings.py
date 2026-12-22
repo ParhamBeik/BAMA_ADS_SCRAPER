@@ -131,6 +131,25 @@ AUTH_PASSWORD_VALIDATORS = [
                  "CommonPasswordValidator", "NumericPasswordValidator")
 ]
 
+# Password reset by email. Off until every one of these has a value: a form that
+# accepts an address and sends nothing is worse than one that says it is off.
+# `or`, not a `get` default, because compose passes a missing key as "".
+EMAIL_HOST = os.environ.get("EMAIL_HOST", "")
+EMAIL_PORT = int(os.environ.get("EMAIL_PORT") or 587)
+EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "")
+EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "")
+DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "")
+# Always encrypted: 465 opens with TLS, every other port upgrades to it.
+EMAIL_USE_SSL = EMAIL_PORT == 465
+EMAIL_USE_TLS = not EMAIL_USE_SSL
+EMAIL_TIMEOUT = 15
+# The public address the link points to. Never taken from the request's Host
+# header, which the person asking for the reset controls.
+SITE_URL = os.environ.get("SITE_URL", "").rstrip("/")
+PASSWORD_RESET_ENABLED = all(
+    (EMAIL_HOST, EMAIL_HOST_USER, EMAIL_HOST_PASSWORD, DEFAULT_FROM_EMAIL, SITE_URL))
+PASSWORD_RESET_TIMEOUT = 60 * 60
+
 LANGUAGE_CODE = "en-us"
 TIME_ZONE = "UTC"
 USE_TZ = True

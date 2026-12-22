@@ -82,6 +82,8 @@ export function Login() {
           placeholder="گذرواژه خود را وارد کنید"
         />
 
+        <Link to="/reset-password" className="auth-inline-link">گذرواژه را فراموش کرده‌اید؟</Link>
+
         <button className="primary auth-submit" type="submit" disabled={!ready || submitting}>
           {submitting ? "در حال ورود…" : "ورود"}
           {!submitting && <ArrowRight size={17} />}

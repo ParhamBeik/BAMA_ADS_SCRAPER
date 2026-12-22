@@ -1242,6 +1242,7 @@ code {
 .auth-submit:disabled { cursor: not-allowed; opacity: .55; }
 .auth-footer { margin: 24px 0 0; color: var(--muted); font-size: 13px; text-align: center; }
 .auth-footer a { font-weight: 800; }
+.auth-inline-link { justify-self: start; font-size: 13px; font-weight: 700; }
 
 /* Below this the story panel costs more width than it earns. */
 @media (max-width: 1024px) {
