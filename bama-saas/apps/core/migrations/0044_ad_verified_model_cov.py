@@ -2,14 +2,14 @@
 
 `research._turnover_tally` joins every recent `ListingEpisode` to `catalog_ad`
 and reads only `code`, `is_verified` and `model_id` from the ad. Without this
-index Postgres reads the whole 405 MB heap for those three columns: 2.7 s a call,
-16k calls and 2 TB read between 2026-09-25 and 2026-11-27 (`pg_stat_statements`).
+index Postgres reads the whole 426 MB heap for those three columns: 2.0 s a call,
+27.8k calls and 2.4 TB read from 2026-09-25 to 2026-12-22 (`pg_stat_statements`).
 
 `CONCURRENTLY` so the worker keeps writing ads while it builds (~10 MB, seconds).
 That needs `atomic = False`. If a build fails it leaves an INVALID index; drop it
 with `DROP INDEX CONCURRENTLY ad_verified_model_cov;` and re-run `migrate`.
 
-Rollback: `manage.py migrate core 0039` (drops the index concurrently). Nothing
+Rollback: `manage.py migrate core 0043` (drops the index concurrently). Nothing
 reads the index by name, so dropping it only restores the old plan.
 """
 
@@ -21,7 +21,7 @@ class Migration(migrations.Migration):
     atomic = False
 
     dependencies = [
-        ("core", "0039_refresh_price_basis_unclear"),
+        ("core", "0043_listingepisode_indexes"),
     ]
 
     operations = [

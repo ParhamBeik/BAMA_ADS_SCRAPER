@@ -359,8 +359,8 @@ class Ad(models.Model):
                 condition=Q(current_price__gt=0),
             ),
             # The turnover join (`research._turnover_tally`) needs only `code`,
-            # `is_verified` and `model_id` from this table, and read all 405 MB
-            # of the heap to get them (2.7 s x 16k calls, 2 TB read in 62 days).
+            # `is_verified` and `model_id` from this table, and read all 426 MB
+            # of the heap to get them (2.0 s x 27.8k calls, 2.4 TB read in 88 days).
             # This index carries exactly those, so the join can read ~10 MB
             # instead. Every column in it is already indexed elsewhere, so it
             # blocks no HOT update that was not already blocked.
