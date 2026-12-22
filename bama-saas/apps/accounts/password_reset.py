@@ -17,6 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 from django.conf import settings
 from django.contrib.auth.tokens import default_token_generator
 from django.core.cache import cache
+from django.core.exceptions import ValidationError
 from django.core.mail import send_mail
 from django.db import connection
 from django.utils.encoding import force_bytes, force_str
@@ -82,6 +83,6 @@ def user_for(uid: str, token: str) -> User | None:
     """The account a link belongs to, or ``None`` for any link that is not good."""
     try:
         user = User.objects.get(pk=force_str(urlsafe_base64_decode(uid)), is_active=True)
-    except (User.DoesNotExist, ValueError, OverflowError):
+    except (User.DoesNotExist, ValueError, ValidationError):  # not base64, or not a UUID
         return None
     return user if default_token_generator.check_token(user, token) else None
