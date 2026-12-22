@@ -6,7 +6,7 @@ how the Python is organised.
 
 import uuid
 
-from django.contrib.postgres.indexes import GinIndex, OpClass
+from django.contrib.postgres.indexes import GinIndex, HashIndex, OpClass
 from django.db import models
 from django.db.models import Q
 from django.db.models.expressions import RawSQL
@@ -186,7 +186,7 @@ class Ad(models.Model):
                              null=True, blank=True)
 
     title = models.CharField(max_length=400, blank=True)
-    source_family = models.CharField(max_length=160, blank=True, db_index=True)
+    source_family = models.CharField(max_length=160, blank=True)
 
     # `year` is what Bama sent, kept verbatim for provenance. Bama publishes
     # model years in EITHER calendar depending on brand, so `year` alone mixes
@@ -198,8 +198,8 @@ class Ad(models.Model):
     year_calendar = models.CharField(max_length=16, choices=YearCalendar.choices, blank=True)
 
     mileage = models.BigIntegerField(null=True, blank=True, db_index=True)
-    category = models.CharField(max_length=120, blank=True, db_index=True)
-    transmission = models.CharField(max_length=64, blank=True, db_index=True)
+    category = models.CharField(max_length=120, blank=True)
+    transmission = models.CharField(max_length=64, blank=True)
 
     current_price = models.BigIntegerField(null=True, blank=True, db_index=True)
     current_payment = models.BigIntegerField(null=True, blank=True)
@@ -222,8 +222,7 @@ class Ad(models.Model):
     removed_at = models.DateTimeField(null=True, blank=True)
 
     # The inference about *why*, kept apart from the fact of absence above.
-    likely_reason = models.CharField(max_length=24, choices=Reason.choices,
-                                     blank=True, db_index=True)
+    likely_reason = models.CharField(max_length=24, choices=Reason.choices, blank=True)
     reason_confidence = models.CharField(max_length=8, choices=Confidence.choices,
                                          blank=True)
     # Set on the NEW ad, pointing at the one it replaced. SET_NULL rather than
@@ -232,7 +231,7 @@ class Ad(models.Model):
                                       related_name="reposts", null=True, blank=True)
     # Content identity across ad codes — how a relist is recognised when Bama
     # issues a fresh code for the same car. See common.parsing.listing_fingerprint.
-    listing_fingerprint = models.CharField(max_length=64, blank=True, db_index=True)
+    listing_fingerprint = models.CharField(max_length=64, blank=True)
 
     trim = models.CharField(max_length=200, blank=True)
     location = models.CharField(max_length=200, blank=True)
@@ -252,7 +251,9 @@ class Ad(models.Model):
     # Set by the ``image_sweep`` job. A cover the CDN now refuses hides the ad
     # from every listing surface; it is not deleted, because its photo was fine
     # while it was listed and its price history is still true.
-    image_checked_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    # Not indexed on purpose: the photo sweep rewrites it on thousands of rows a
+    # day, and an index on it makes each of those rewrite every other index too.
+    image_checked_at = models.DateTimeField(null=True, blank=True)
     image_dead_at = models.DateTimeField(null=True, blank=True)
     description_length = models.IntegerField(null=True, blank=True)
     seller_authenticated = models.BooleanField(null=True, blank=True)
@@ -670,6 +671,8 @@ class AdVersionPhoto(models.Model):
         db_table = "history_adversionphoto"
         constraints = [models.UniqueConstraint(fields=("version", "position"),
                                                name="uq_version_photo_position")]
+        # Equality only, so a hash index: far smaller than a btree on long URLs.
+        indexes = [HashIndex(fields=("source_url",), name="photo_source_url_hash")]
 
 
 class DetailPageCheck(models.Model):
@@ -900,8 +903,6 @@ class DailyInventorySnapshot(models.Model):
         indexes = [
             models.Index(fields=("model", "date"), name="snap_model_date_idx"),
             models.Index(fields=("date", "model"), name="snap_dt_model_idx"),
-            models.Index(fields=("model", "variant", "year_jalali", "date"),
-                         name="snap_cohort_date_idx"),
         ]
 
     def __str__(self) -> str:
@@ -990,7 +991,6 @@ class MarketIndex(models.Model):
             models.UniqueConstraint(fields=("scope", "scope_id", "date"),
                                     name="uq_index_scope_date"),
         ]
-        indexes = [models.Index(fields=("scope", "scope_id", "date"), name="idx_scope_date")]
 
     def __str__(self) -> str:
         return f"{self.scope}:{self.scope_id or '*'}@{self.date} = {self.index_value:.2f}"
