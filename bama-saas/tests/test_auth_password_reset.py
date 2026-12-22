@@ -6,6 +6,7 @@ import smtplib
 
 import pytest
 from django.core import mail
+from django.core.cache import cache
 from rest_framework.test import APIClient
 
 from apps.accounts import password_reset
@@ -103,10 +104,19 @@ def test_a_link_is_refused_when_it_is_old_forged_or_for_someone_else(
     ask(anonymous_client, "b@example.com")
     uid_b, _ = mailed_link()
     for uid, token in ((uid_b, token_a), (uid_a, "forged"), ("%%%", token_a), ("AA", token_a)):
+        cache.clear()  # more tries than the 5/min limit allows
         assert confirm(anonymous_client, uid, token).json() == {
             "token": ["This link is no longer valid."]}
     settings.PASSWORD_RESET_TIMEOUT = -1
-    assert confirm(anonymous_client, uid_a, token_a).status_code == 400
+    cache.clear()
+    assert confirm(anonymous_client, uid_a, token_a).json() == {
+        "token": ["This link is no longer valid."]}
+
+
+@pytest.mark.django_db
+def test_guessing_links_is_rate_limited(reset_on, anonymous_client):
+    codes = [confirm(anonymous_client, "AA", "guess").status_code for _ in range(6)]
+    assert codes == [400] * 5 + [429]
 
 
 @pytest.mark.django_db
