@@ -508,7 +508,11 @@ def run_checks(now=None) -> list[Check]:
 
 
 def _previous_red() -> set[str] | None:
-    """Which checks were red last time this job ran, or None if it never has.
+    """Which checks were red as of the last announcement, or None if this never ran.
+
+    Normally that is the previous run's ``red=``. When a message could not be
+    delivered the run also leaves ``told=``, the set the operator last heard
+    about, and that wins: the change is then still news on the next run.
 
     Read back out of the previous ``JobRun``'s detail rather than kept in the
     cache, because Redis here is capped and LRU-evicting: a monitor whose memory
@@ -524,10 +528,10 @@ def _previous_red() -> set[str] | None:
                 .order_by("-started_at").values_list("detail", flat=True).first())
     if previous is None:
         return None
-    for token in (previous or "").split():
-        if token.startswith("red="):
-            names = token[len("red="):]
-            return set(names.split(",")) if names and names != "-" else set()
+    tokens = dict(t.split("=", 1) for t in (previous or "").split() if "=" in t)
+    names = tokens.get("told", tokens.get("red"))
+    if names is not None:
+        return set(names.split(",")) if names and names != "-" else set()
     # Pre-upgrade rows are `ok=True` / `ok=False` with no `red=` token.
     # An empty set here would mean "everything was green", so every currently
     # red check would page as breaking news on the first warm tick after deploy.
@@ -559,7 +563,7 @@ def health(*, alert: bool = True, dry_run: bool = False) -> dict:
         except Exception as exc:  # noqa: BLE001 — a monitor must not crash
             logger.warning("event=health_alert_failed error=%r", exc)
             delivery = {"changed": len(newly_red) + len(recovered), "sent": 0,
-                        "error": repr(exc)[:200]}
+                        "pending": True, "error": repr(exc)[:200]}
 
     logger.info(
         "event=health_report ok=%s red=%s new=%s recovered=%s alerts_sent=%s",
@@ -579,6 +583,7 @@ def health(*, alert: bool = True, dry_run: bool = False) -> dict:
         # `red=` is the durable half: `_previous_red` parses it back next run.
         # "-" rather than "" so the token survives whitespace-splitting.
         "red": ",".join(sorted(red)) or "-",
+        **({"told": ",".join(sorted(was_red)) or "-"} if delivery.get("pending") else {}),
         "alerts_sent": delivery.get("sent", 0),
         "checks": [asdict(c) for c in checks],
     }
