@@ -597,6 +597,21 @@ def test_turnover_excludes_departures_after_the_window(episode_model):
 
 
 @pytest.mark.django_db
+def test_turnover_ties_break_by_model_not_by_row_order(episode_model):
+    first, brand = episode_model
+    second = Model.objects.create(brand=brand, name_fa="هم‌رتبه")
+    now = timezone.now()
+    # The later model's rows go in first, so row order alone would rank it first.
+    for model in (second, first):
+        for i in range(20):
+            ad = _ad(model, f"tie{model.pk}-{i}", brand=brand)
+            _episode(ad, started=now - timedelta(days=60), ended=now - timedelta(days=40))
+
+    assert [r["model_id"] for r in turnover(days=30)["fastest"]] == [first.pk, second.pk]
+    assert [r["model_id"] for r in turnover(days=30, limit=1)["fastest"]] == [first.pk]
+
+
+@pytest.mark.django_db
 def test_turnover_does_not_count_bamas_30_day_expiry_as_an_exit(episode_model):
     """Bama expires every listing at 30 days, so a 30-day window read 100% for
     every model. The window stops at 21 days, clear of the expiry."""
@@ -1316,3 +1331,23 @@ def test_an_unmeasurable_condition_is_not_dressed_up_as_an_adjustment(cohorts):
 
     assert painted["basis"]["mode"] == "unconditioned"
     assert painted["basis"]["reason"] == "no_measured_adjustment"
+
+
+@pytest.mark.django_db
+def test_hot_research_reads_carry_no_order_by():
+    """Both reads land in dicts or counts, so a default ordering is pure cost.
+
+    ``Meta.ordering`` on the snapshot and episode models sorts through joins to
+    brand/model names and ``publish_at``: 3.0 s and 1.25 s a call on the VPS
+    (2026-11-27) against 0.11 s and 0.51 s without it. Re-adding a model
+    ordering must not silently bring that back.
+    """
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    with CaptureQueriesContext(connection) as ctx:
+        cohort_series(MarketIndex.Scope.MARKET)
+        R._turnover_tally(14, timezone.now())
+    assert len(ctx.captured_queries) == 2
+    for query in ctx.captured_queries:
+        assert "ORDER BY" not in query["sql"], query["sql"]
