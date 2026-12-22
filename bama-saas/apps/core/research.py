@@ -238,6 +238,7 @@ def cohort_series(
     variant_id: int | None = None,
     year_jalali: int | None = None,
     segments: dict | None = None,
+    market: dict | None = None,
 ) -> dict:
     """``{date: {cohort_key: (median_price, ad_count)}}`` for one scope.
 
@@ -253,8 +254,17 @@ def cohort_series(
     set of tuples in SQL costs more than the scan it would save. ``segments`` is
     accepted so a caller building every segment's series in one pass — which is
     what ``jobs.market_index`` does — resolves membership once rather than per
-    scope.
+    scope. ``market`` is the same idea for the rows: a segment is a subset of
+    the whole-market series, so a caller that already holds that series passes
+    it in instead of reading the full snapshot table again per segment.
     """
+    if market is not None and scope in SEGMENT_SCOPES:
+        membership = cohort_segments() if segments is None else segments
+        members = {key for key, axes in membership.items() if axes.get(scope) == scope_id}
+        subset = ((d, {k: v for k, v in day.items() if k in members})
+                  for d, day in market.items())
+        return {d: day for d, day in subset if day}
+
     qs = DailyInventorySnapshot.objects.filter(
         median_price__isnull=False, model_id__isnull=False
     )
@@ -274,7 +284,7 @@ def cohort_series(
     by_date: dict = defaultdict(dict)
     for d, model_id, variant_id, year, median_price, ad_count in qs.values_list(
         "date", "model_id", "variant_id", "year_jalali", "median_price", "ad_count"
-    ):
+    ).order_by():  # grouped below, so the default ordering is a wasted sort
         key = (model_id, variant_id, year)
         if membership is not None and membership.get(key, {}).get(scope) != scope_id:
             continue
@@ -387,16 +397,22 @@ def compute_index(by_date: dict) -> list[dict]:
     return series
 
 
-def build_index(scope: str, scope_id: str | None = None, *, segments: dict | None = None) -> int:
+def build_index(scope: str, scope_id: str | None = None, *, segments: dict | None = None,
+                market: dict | None = None) -> int:
     """Recompute and persist one scope's whole series. Returns rows written.
 
     Full rebuild, not incremental append: the series is chained, so a corrected
     snapshot changes every value after it.
 
-    ``segments`` is passed straight through so a caller rebuilding every segment
-    of an axis resolves membership once instead of once per segment.
+    ``segments`` and ``market`` are passed straight through so a caller
+    rebuilding every segment resolves membership, and reads the snapshots, once
+    instead of once per segment.
     """
-    series = compute_index(cohort_series(scope, scope_id, segments=segments))
+    if market is not None and scope == MarketIndex.Scope.MARKET:
+        by_date = market
+    else:
+        by_date = cohort_series(scope, scope_id, segments=segments, market=market)
+    series = compute_index(by_date)
     # Same end state as delete-then-insert, but only changed points are
     # written. A new day changes the tail of a series, not its history, and the
     # old full rewrite made 78M inserts to keep 66k rows.

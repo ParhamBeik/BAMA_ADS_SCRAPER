@@ -56,10 +56,17 @@ def sync_rows(model, rows, *, key, existing, batch_size: int = 500) -> dict[str,
     def key_of(obj):
         return tuple(getattr(obj, k) for k in key)
 
-    current = {key_of(obj): obj for obj in existing}
     wanted = {key_of(obj): obj for obj in rows}
-
-    gone = [obj.pk for k, obj in current.items() if k not in wanted]
+    current: dict = {}
+    gone = []
+    for obj in existing:
+        k = key_of(obj)
+        # A unique constraint lets NULL keys repeat, so a second row for the
+        # same key is possible. Keep one, as a rebuild from scratch would.
+        if k not in wanted or k in current:
+            gone.append(obj.pk)
+        else:
+            current[k] = obj
     to_create, to_update = [], []
     for k, new in wanted.items():
         old = current.get(k)

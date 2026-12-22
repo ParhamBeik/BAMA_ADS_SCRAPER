@@ -1045,6 +1045,12 @@ def test_a_cohort_keeps_its_price_band_as_its_price_moves(cohorts):
     # than vanishing as the cohort "left" it.
     assert sorted(series) == [D0, D1]
     assert cohort_series(MarketIndex.Scope.PRICE_BAND, "p0", segments=segments) == {}
+    # Cut out of the market series, it is the same series.
+    market = cohort_series(MarketIndex.Scope.MARKET)
+    for band in ("p0", "p1"):
+        assert cohort_series(MarketIndex.Scope.PRICE_BAND, band, segments=segments,
+                             market=market) == cohort_series(
+            MarketIndex.Scope.PRICE_BAND, band, segments=segments)
 
 
 @pytest.mark.django_db

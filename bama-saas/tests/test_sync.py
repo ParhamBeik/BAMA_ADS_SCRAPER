@@ -59,6 +59,17 @@ def test_an_unchanged_rebuild_writes_nothing():
 
 
 @pytest.mark.django_db
+def test_a_second_row_for_a_null_key_is_removed():
+    """A unique constraint does not stop two rows whose key holds a NULL."""
+    MarketIndex.objects.bulk_create([
+        MarketIndex(scope="market", scope_id=None, date=D0, index_value=100.0),
+        MarketIndex(scope="market", scope_id=None, date=D0, index_value=100.0),
+    ])
+    _sync([MarketIndex(scope="market", scope_id=None, date=D0, index_value=100.0)])
+    assert MarketIndex.objects.count() == 1
+
+
+@pytest.mark.django_db
 def test_json_tuples_compare_equal_to_the_lists_they_come_back_as():
     now = timezone.now()
     Ad.objects.create(code="sync1", current_price=1, publish_at=now, last_seen_at=now)
