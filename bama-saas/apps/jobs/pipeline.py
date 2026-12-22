@@ -54,10 +54,13 @@ JOBS: dict[str, Callable[..., dict]] = {
     "alerts": jobs.alerts,
     "alerts_send": jobs.alerts_send,
     "ml_train": jobs.ml_train,
+    "ml_hpo": jobs.ml_hpo,
     "ml_score": jobs.ml_score,
+    "price_drop_alert": jobs.price_drop_alert,
     "coverage": jobs.coverage,
     "backfill_images": jobs.backfill_images,
     "image_sweep": jobs.image_sweep,
+    "photo_dedup": jobs.photo_dedup,
     "prune": jobs.prune,
     "health": health.health,
     "probe_depth": jobs.probe_depth,
@@ -79,20 +82,21 @@ JOBS: dict[str, Callable[..., dict]] = {
 # `ml_score` on both sides of a training step, and this is the side that
 # matters: `ml_train` is in no other cadence, so nothing else is affected.
 STEP_ORDER = ("fetch", "photo_archive", "mark_inactive", "link_reposts", "episodes", "snapshot",
-              "market_index", "warm_pulse", "deal_scores", "ml_train", "ml_score", "probe_sold",
+              "market_index", "warm_pulse", "deal_scores", "ml_train", "ml_score",
+              "price_drop_alert", "probe_sold",
               "notify", "alerts", "alerts_send", "coverage", "backfill_images",
-              "image_sweep", "prune", "health")
+              "image_sweep", "photo_dedup", "prune", "health", "ml_hpo")
 
 CADENCES = {
-    "hot": ("fetch", "photo_archive", "mark_inactive", "deal_scores", "ml_score", "probe_sold",
-            "notify", "alerts", "alerts_send"),
+    "hot": ("fetch", "photo_archive", "mark_inactive", "deal_scores", "ml_score",
+            "price_drop_alert", "probe_sold", "notify", "alerts", "alerts_send"),
     # `health` moved here from `maintenance`. Every check is local arithmetic
     # over rows this tick already touched — no network, ~4s — and on the 6-hour
     # cadence it was capable of missing a two-and-a-half hour outage entirely.
     # It is the job that tells a human something is wrong; running it four times
     # a day was making detection latency the largest term in every incident.
     "warm": ("link_reposts", "episodes", "snapshot", "market_index", "warm_pulse", "image_sweep",
-             "health"),
+             "photo_dedup", "health"),
     "coverage": ("coverage",),
     # Training is its own cadence and its own container. It is the one step here
     # that is CPU-bound for minutes rather than seconds, and running it inside
@@ -100,6 +104,7 @@ CADENCES = {
     # for the same cores on a small VPS. `ml_score` follows so a newly promoted
     # model reaches the board without waiting for the next hot tick.
     "train": ("ml_train", "ml_score"),
+    "hpo": ("ml_hpo",),
     # backfill_images is local and idempotent: it sweeps up rows whose photos
     # were never extracted, so a listing does not have to be re-observed before
     # the board can show it.

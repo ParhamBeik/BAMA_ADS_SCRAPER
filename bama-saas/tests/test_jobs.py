@@ -209,8 +209,8 @@ def test_hot_cadence_skips_warm_steps(stub_jobs):
     # `ml_train` is deliberately absent: it is minutes of CPU in its own
     # container, on its own `train` cadence.
     assert [s.name for s in report.steps] == [
-        "photo_archive", "mark_inactive", "deal_scores", "ml_score", "probe_sold", "notify", "alerts",
-        "alerts_send",
+        "photo_archive", "mark_inactive", "deal_scores", "ml_score",
+        "price_drop_alert", "probe_sold", "notify", "alerts", "alerts_send",
     ]
     assert "ml_train" not in seen
 
@@ -249,7 +249,7 @@ def test_warm_cadence_skips_fetch_and_deals(stub_jobs):
     assert "fetch" not in seen and "deal_scores" not in seen
     assert [s.name for s in report.steps] == [
         "link_reposts", "episodes", "snapshot", "market_index", "warm_pulse", "image_sweep",
-        "health",
+        "photo_dedup", "health",
     ]
 
 
@@ -404,6 +404,23 @@ def test_prune_never_deletes_coverage_inside_the_depth_window():
     prune(days=1)
 
     assert PageCoverage.objects.count() == 1
+
+
+@pytest.mark.django_db
+def test_prune_drops_old_ingest_rejects_and_keeps_recent():
+    now = timezone.now()
+    old = now - timedelta(days=35)
+    recent = now - timedelta(days=10)
+    IngestReject.objects.create(code="old1", rule="missing_price", observed_at=old)
+    keep = IngestReject.objects.create(code="new1", rule="missing_price", observed_at=recent)
+
+    dry = prune(days=7, dry_run=True)
+    assert dry["ingest_rejects"] == 1
+    assert IngestReject.objects.count() == 2
+
+    res = prune(days=7, dry_run=False)
+    assert res["ingest_rejects"] == 1
+    assert list(IngestReject.objects.values_list("pk", flat=True)) == [keep.pk]
 
 
 def _run(**kw):

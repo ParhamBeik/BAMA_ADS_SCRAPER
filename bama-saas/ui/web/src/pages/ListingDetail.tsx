@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useMlEnabled } from "../auth";
 import { useQuery } from "@tanstack/react-query";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, ApiError } from "../api";
 import { Async, BamaLink, FLAG_LABEL, Fa, ListingActions, PriceBar, PriceVerdict, Provenance, RangeNotes, HowWeKnow } from "../ui";
 import { bothDates, fa, faDate, modelYear, num, pct, toman, tooLow, trimNote } from "../format";
@@ -198,6 +198,7 @@ function ListingState({
 
 export function ListingDetail() {
   const mlEnabled = useMlEnabled();
+  const navigate = useNavigate();
   const { code = "" } = useParams();
   const ad = useQuery({
     queryKey: ["ad", code],
@@ -231,7 +232,18 @@ export function ListingDetail() {
                 first of them pointing at the home page and labelled as the
                 deal board. A listing is reached from the Explorer. */}
             <div className="breadcrumb">
-              <Link to="/cars">خودروها</Link> / <Fa>{data.title}</Fa>
+              {window.history.length > 1 ? (
+                <button
+                  type="button"
+                  onClick={() => navigate(-1)}
+                  className="underline decoration-border underline-offset-2 hover:text-text"
+                >
+                  بازگشت
+                </button>
+              ) : (
+                <Link to="/cars">خودروها</Link>
+              )}{" "}
+              / <Fa>{data.title}</Fa>
             </div>
             <div className="detail-layout">
               <Gallery
@@ -386,7 +398,7 @@ export function ListingDetail() {
               {fp.cohort_stale && <span className="badge warn">مشابه‌ها قدیمی</span>}
               {/* The deal board's own verdict on this listing, merged into the
                   valuation card so the user reads one unified assessment. */}
-              <DealVerdict code={code} fairVerdict={fp.median_verdict ?? fp.verdict} />
+              <DealVerdict code={code} modelId={ad.data?.model_id} fairVerdict={fp.median_verdict ?? fp.verdict} />
               <RangeNotes distribution={fp.distribution}>
                 {fp.position_pct != null && (
                   <p>گران‌تر از {pct(fp.position_pct, 0)} آگهی‌های مشابه.</p>
@@ -406,21 +418,17 @@ export function ListingDetail() {
                   <p>
                     آگهی‌های هم‌گروه:{" "}
                     {fp.peers.map((c, i) => (
-                      <span key={c}>{i > 0 && " · "}<Link to={`/listing/${c}`}>{c}</Link></span>
+                      <span key={c}>{i > 0 && " · "}<Link to={`/listing/${c}`}>آگهی {fa(i + 1)}</Link></span>
                     ))}
                   </p>
                 )}
               </RangeNotes>
+              {mlEnabled && <ModelEstimate code={code} />}
               {fp.as_of && <Provenance envelope={fp as never} />}
             </>
           )}
         </Async>
       </div>
-
-      {/* The learned estimate, deliberately *below* the statistical one and
-          never in place of it. Two independent accounts of the same car, and
-          the reader gets to see where they disagree. */}
-      {mlEnabled && <ModelEstimate code={code} />}
 
       <div className="card">
         <h2>تاریخچه قیمت</h2>
@@ -465,7 +473,7 @@ interface DealRow extends Pick<Deal, "deal_status" | "deal_reasons" | "cheaper_t
   components?: { cohort_stale?: boolean };
 }
 
-function DealVerdict({ code, fairVerdict }: { code: string; fairVerdict?: Verdict }) {
+function DealVerdict({ code, modelId, fairVerdict }: { code: string; modelId?: number | null; fairVerdict?: Verdict }) {
   const verdict = useQuery({
     queryKey: ["deal-score", code],
     enabled: !!code,
@@ -498,7 +506,7 @@ function DealVerdict({ code, fairVerdict }: { code: string; fairVerdict?: Verdic
           ? <span className="badge ok">تابلوی معامله‌ها: معامله‌ی خوب</span>
           : <span className="badge warn">تابلوی معامله‌ها: نیازمند بررسی</span>}
         {differs && <span className="badge">در مقایسه با قیمت‌های تازه</span>}
-        <Link className="btn ghost" to="/cars?deals=1">همه معامله‌ها</Link>
+        <Link className="btn ghost" to={`/cars${qs({ deals: "1", model: modelId ? String(modelId) : undefined })}`}>همه معامله‌ها</Link>
       </div>
       {note && <p className="stat-sub">{note}</p>}
       {d.liquidity && (
@@ -588,13 +596,13 @@ function ModelEstimate({ code }: { code: string }) {
   const tier = tierLabel(p.value_tier, p.value_tier_rank);
 
   return (
-    <div className="card">
-      <h2>برآورد مدل یادگیرنده</h2>
-      <HowWeKnow><p>
+    <div className="hero-divider">
+      <HowWeKnow label="برآورد مدل یادگیرنده">
+      <p>
         این برآورد جای میانه‌ی آگهی‌های مشابه را نمی‌گیرد — کنارش می‌نشیند.
         تفاوتش این است که کارکرد، وضعیت بدنه، شهر و نوع فروشنده را هم می‌بیند،
         چیزهایی که کلید «مدل، تیپ، سال» درباره‌شان چیزی نمی‌داند.
-      </p></HowWeKnow>
+      </p>
 
       <ul className="spec-list">
         <li>برآورد میانی: {toman(p.price_p50)}</li>
@@ -662,6 +670,7 @@ function ModelEstimate({ code }: { code: string }) {
           </p>
         </>
       )}
+      </HowWeKnow>
     </div>
   );
 }

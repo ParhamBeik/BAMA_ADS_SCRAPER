@@ -144,7 +144,7 @@ function AuthRoutes() {
           path="/methodology"
           element={
             <>
-              <AuthHeader to="/login" label="ورود" />
+              <AuthHeader to="/login" label="ورود" extraTo="/signup" extraLabel="ساخت حساب" />
               <main className="mx-auto max-w-[1280px] px-4 pt-20 pb-24 sm:px-6 lg:pb-16">
                 <Lazy><Methodology /></Lazy>
               </main>
@@ -224,8 +224,8 @@ function AppShell() {
           {/* The two screens that used to live at these paths. A bookmark or a
               shared link from before the merge should land on the page that
               answers the same question, not on a redirect to the front page. */}
-          <Route path="/market" element={<Navigate to="/" replace />} />
-          <Route path="/research" element={<Navigate to="/price" replace />} />
+          <Route path="/market" element={<Moved to="/" />} />
+          <Route path="/research" element={<Moved to="/price" />} />
           <Route path="/research/:modelId" element={<LegacyResearchRedirect />} />
           {/* Signed in, so the auth routes are meaningless here — but landing
               on one is exactly what happens after signing in, and it is where

@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import statistics
 from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from pathlib import Path
 
@@ -17,7 +18,6 @@ from django.conf import settings
 from django.core.cache import cache
 from django.db import transaction
 from django.db.models import Count, F, Q
-from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from apps.common.parsing import image_urls
@@ -40,6 +40,7 @@ from apps.core.models import (
     DealScoreCache,
     DetailPageCheck,
     FetchRun,
+    IngestReject,
     JobRun,
     ListingEpisode,
     MarketIndex,
@@ -251,14 +252,66 @@ def mark_inactive(*, days: int | None = None,
 REPOST_WINDOW_DAYS = 30
 
 
+def price_drop_alert(
+    *, discount_ratio: float = 0.85, max_anomaly: float = 0.35, limit: int = 50
+) -> dict:
+    """Cache clean non-dealer ads priced >=15% below ML p50 fair value."""
+    from django.core.cache import cache
+
+    from apps.ml.models import AdPrediction
+
+    preds = (
+        AdPrediction.objects.select_related("ad", "ad__model", "ad__city")
+        .filter(
+            ad__status=Ad.Status.ACTIVE,
+            ad__dealer__isnull=True,
+            ad__is_verified=True,
+            ad__price_basis_unclear=False,
+            ad__image_dead_at__isnull=True,
+            ad__has_high_outlier=False,
+            ad__current_price__gt=10_000_000,
+            price_p50__gt=0,
+        )
+        .filter(Q(anomaly_score__isnull=True) | Q(anomaly_score__lte=max_anomaly))
+        .order_by("-ad__publish_at")[:500]
+    )
+    hits = []
+    for p in preds:
+        ad = p.ad
+        if ad.current_price <= p.price_p50 * discount_ratio:
+            hits.append({
+                "code": ad.code,
+                "model": ad.model.name_fa if ad.model_id else "",
+                "year": ad.year,
+                "price": ad.current_price,
+                "fair_p50": p.price_p50,
+                "discount_pct": round((1.0 - (ad.current_price / p.price_p50)) * 100.0, 1),
+                "city": ad.city.name_fa if ad.city_id else "",
+            })
+            if len(hits) >= limit:
+                break
+    cache.set("bama:price_drop_alerts", hits, timeout=1800)
+    return {"alerts": len(hits), "detail": f"cached {len(hits)} clean undervalued ads"}
+
+
+def photo_dedup(*, batch_size: int = 2000) -> dict:
+    """Compute perceptual dhashes on archived images to catch dealer reposts."""
+    from apps.jobs import photo_archive
+
+    res = photo_archive.backfill_dhash(batch_size=batch_size)
+    return {**res, "detail": f"hashed {res['hashed']}/{res['scanned']} archived photos"}
+
+
 @transaction.atomic
 def link_reposts(*, window_days: int = REPOST_WINDOW_DAYS) -> dict:
     """Point newly-seen ads at the delisted ad they appear to be a relist of."""
+    from apps.core.models import AdVersionPhoto
+    from apps.jobs.photo_archive import dhash_hamming
+
     since = timezone.now() - timedelta(days=window_days)
     candidates = list(
         Ad.objects.filter(first_seen_at__gte=since, reposted_from__isnull=True)
-        .exclude(listing_fingerprint="")
-        .values_list("code", "listing_fingerprint", "first_seen_at")
+        .values_list("code", "listing_fingerprint", "first_seen_at", "model_id", "year")
     )
     if not candidates:
         return {"linked": 0, "detail": "no unlinked ads first seen in the window"}
@@ -267,24 +320,28 @@ def link_reposts(*, window_days: int = REPOST_WINDOW_DAYS) -> dict:
     # a per-candidate query would be thousands of round trips on a hot path.
     # Newest-departed first, so the first match in the scan below is the closest
     # predecessor and the loop can stop there.
+    fps = {fp for _, fp, _, _, _ in candidates if fp}
     prior = defaultdict(list)
-    for code, fp, last_seen in (
-        Ad.objects.filter(listing_fingerprint__in={fp for _, fp, _ in candidates},
-                          status=Ad.Status.REMOVED,
-                          # Bounded on BOTH sides. Windowing only the candidates
-                          # left the predecessor search running over all history,
-                          # so a listing removed two years ago could be called
-                          # the origin of an ad posted today purely because the
-                          # spec matched — which is a different car, not a
-                          # repost, and REPOST_WINDOW_DAYS says so.
-                          last_seen_at__gte=since)
-        .order_by("-last_seen_at")
-        .values_list("code", "listing_fingerprint", "last_seen_at")
-    ):
-        prior[fp].append((code, last_seen))
+    if fps:
+        for code, fp, last_seen in (
+            Ad.objects.filter(listing_fingerprint__in=fps,
+                              status=Ad.Status.REMOVED,
+                              # Bounded on BOTH sides. Windowing only the candidates
+                              # left the predecessor search running over all history,
+                              # so a listing removed two years ago could be called
+                              # the origin of an ad posted today purely because the
+                              # spec matched — which is a different car, not a
+                              # repost, and REPOST_WINDOW_DAYS says so.
+                              last_seen_at__gte=since)
+            .order_by("-last_seen_at")
+            .values_list("code", "listing_fingerprint", "last_seen_at")
+        ):
+            prior[fp].append((code, last_seen))
 
-    linked, predecessors = [], []
-    for code, fp, first_seen in candidates:
+    linked, predecessors, matched_codes = [], [], set()
+    for code, fp, first_seen, _, _ in candidates:
+        if not fp:
+            continue
         # `last_seen <= first_seen` is what stops two cars from being fused: a
         # predecessor still live alongside this ad is a different car with the
         # same spec, not the same one relisted.
@@ -295,6 +352,66 @@ def link_reposts(*, window_days: int = REPOST_WINDOW_DAYS) -> dict:
             continue
         linked.append(Ad(code=code, reposted_from_id=match))
         predecessors.append(match)
+        matched_codes.add(code)
+
+    # Second pass: match remaining unlinked candidates by primary photo dhash
+    # within the same (model_id, year) to catch dealers who slightly resize/re-save.
+    remaining = [
+        (c, fs, mid, yr)
+        for c, _, fs, mid, yr in candidates
+        if c not in matched_codes and mid and yr
+    ]
+    if remaining:
+        cand_dhash = dict(
+            AdVersionPhoto.objects.filter(
+                position=0,
+                state=AdVersionPhoto.State.VERIFIED,
+                version_id=F("version__ad__current_version_id"),
+                version__ad_id__in=[c for c, _, _, _ in remaining],
+            )
+            .exclude(asset__dhash__in=("", "unreadable"))
+            .values_list("version__ad_id", "asset__dhash")
+        )
+        if cand_dhash:
+            model_ids = {mid for c, _, mid, _ in remaining if c in cand_dhash}
+            photo_prior = defaultdict(list)
+            for p_code, p_mid, p_yr, p_seen, p_dh in (
+                AdVersionPhoto.objects.filter(
+                    position=0,
+                    state=AdVersionPhoto.State.VERIFIED,
+                    version_id=F("version__ad__current_version_id"),
+                    version__ad__status=Ad.Status.REMOVED,
+                    version__ad__last_seen_at__gte=since,
+                    version__ad__model_id__in=model_ids,
+                )
+                .exclude(asset__dhash__in=("", "unreadable"))
+                .order_by("-version__ad__last_seen_at")
+                .values_list(
+                    "version__ad_id",
+                    "version__ad__model_id",
+                    "version__ad__year",
+                    "version__ad__last_seen_at",
+                    "asset__dhash",
+                )
+            ):
+                if len(p_dh) == 16:
+                    photo_prior[(p_mid, p_yr)].append((p_code, p_seen, p_dh))
+
+            for code, first_seen, mid, yr in remaining:
+                dh = cand_dhash.get(code, "")
+                if len(dh) != 16:
+                    continue
+                match = next(
+                    (
+                        p_code
+                        for p_code, p_seen, p_dh in photo_prior[(mid, yr)]
+                        if p_code != code and p_seen <= first_seen and dhash_hamming(dh, p_dh) <= 4
+                    ),
+                    None,
+                )
+                if match is not None:
+                    linked.append(Ad(code=code, reposted_from_id=match))
+                    predecessors.append(match)
 
     if linked:
         Ad.objects.bulk_update(linked, ["reposted_from"], batch_size=500)
@@ -520,19 +637,57 @@ def market_index() -> dict:
 
 
 def warm_pulse() -> dict:
-    """Precompute the home page's answers so no visitor waits on a miss.
-
-    Runs after ``market_index``: movers, turnover, arrivals and the market read
-    are all arithmetic over what the warm tick just wrote.
-    """
-    from apps.core import pulse, views
-    from apps.core.api import refresh_answers
+    """Precompute the home page's answers and hot research tabs so visitors hit Redis."""
+    from apps.core import explorer, pricing, pulse, views
+    from apps.core.api import cache_key, refresh_answers
+    from apps.core.models import MarketIndex
 
     # The pickers' lists too: a cold miss on brands took 5.6 s (2026-10-29).
     cache.set("catalog:brands", views.brand_rows(), views.CATALOG_CACHE_SECONDS)
     cache.set("catalog:cities", views.city_rows(), views.CATALOG_CACHE_SECONDS)
-    cache.set(views.models_cache_key(), views.browse_models(), views.CATALOG_CACHE_SECONDS)
-    return {"answers": refresh_answers(pulse.default_answers(), pulse.PULSE_CACHE_SECONDS)}
+    models_list = views.browse_models()
+    cache.set(views.models_cache_key(), models_list, views.CATALOG_CACHE_SECONDS)
+
+    answers = list(pulse.default_answers())
+    answers.append(("overview", views._overview_payload))
+    for days in (30, 90):
+        k = cache_key(
+            "market:index",
+            {"scope": MarketIndex.Scope.MARKET, "scope_id": None, "days": days},
+        )
+        answers.append((
+            k,
+            lambda d=days: views._market_index_payload(MarketIndex.Scope.MARKET, None, d),
+        ))
+
+    top_model_ids = [
+        row["id"]
+        for row in sorted(models_list, key=lambda r: r.get("ad_count", 0), reverse=True)[:50]
+    ]
+    for mid in top_model_ids:
+        answers.append((
+            cache_key("research:depreciation", {"model_id": mid, "variant": None}),
+            lambda m=mid: research.depreciation_curve(m, variant_id=None),
+        ))
+        answers.append((
+            cache_key("research:liquidity", {"model_id": mid, "variant": None, "year": None}),
+            lambda m=mid: research.survival(model_id=m, variant_id=None, year_jalali=None),
+        ))
+
+    warmed = refresh_answers(answers, pulse.PULSE_CACHE_SECONDS)
+    pricing.deal_window()
+    for mid in top_model_ids[:20]:
+        ekey = cache_key(
+            "explore",
+            {
+                "model_id": mid, "variant": None, "year_min": None,
+                "year_max": None, "mileage_min": None, "mileage_max": None,
+                "transmission": None, "body_type": None, "fuel": None, "city": None,
+            },
+        )
+        if cache.get(ekey) is None:
+            cache.set(ekey, explorer.model_exploration(mid), views.EXPLORE_CACHE_SECONDS)
+    return {"answers": warmed, "top_models": len(top_model_ids)}
 
 
 # ---------------------------------------------------------------------------
@@ -612,6 +767,13 @@ def ml_train(*, only: str | None = None) -> dict:
     from apps.ml.train import train_all
 
     return train_all(only=only)
+
+
+def ml_hpo() -> dict:
+    """Run bounded LightGBM hyperparameter search and top-60 per-model sub-models."""
+    from apps.ml.train import run_hpo_cycle
+
+    return run_hpo_cycle()
 
 
 def ml_score(*, limit: int | None = None, incremental: bool = False) -> dict:
@@ -926,6 +1088,9 @@ PRUNE_DEFAULT_DAYS = 7
 # links and saved cars keep their picture for a month, and the archive stays
 # bounded instead of growing ~21 MB a day with every removal.
 REMOVED_PHOTO_DAYS = 30
+# Storage policy: keep 30 days of raw rejected payloads for parser debugging,
+# then drop older rows so history_ingestreject stays bounded.
+INGEST_REJECT_RETENTION_DAYS = 30
 _PRUNE_BATCH = 5000
 
 
@@ -954,11 +1119,13 @@ def prune(*, days: int = PRUNE_DEFAULT_DAYS, dry_run: bool = False) -> dict:
     now = timezone.now()
     cutoff = now - timedelta(days=days)
     coverage_cutoff = min(cutoff, now - timedelta(days=FEED_DEPTH_WINDOW_DAYS))
+    reject_cutoff = now - timedelta(days=max(days, INGEST_REJECT_RETENTION_DAYS))
 
     targets = {
         "observations": AdObservation.objects.filter(observed_at__lt=cutoff),
         "page_coverage": PageCoverage.objects.filter(fetched_at__lt=coverage_cutoff),
         "job_runs": JobRun.objects.filter(started_at__lt=cutoff),
+        "ingest_rejects": IngestReject.objects.filter(observed_at__lt=reject_cutoff),
     }
     counts = {
         "days": days, "cutoff": cutoff.isoformat(),
@@ -1010,6 +1177,8 @@ IMAGE_SWEEP_BATCH = 700
 # Stop a tick after this many answers in a row that say nothing: the CDN or
 # our egress is in trouble, and pressing on would only add requests to it.
 IMAGE_SWEEP_UNKNOWN_STREAK = 20
+_IMAGE_SWEEP_WORKERS = 8
+_IMAGE_SWEEP_CHUNK = 16
 
 
 def image_sweep(*, limit: int = IMAGE_SWEEP_BATCH) -> dict:
@@ -1022,28 +1191,40 @@ def image_sweep(*, limit: int = IMAGE_SWEEP_BATCH) -> dict:
     from apps.core.images import cover_status
 
     now = timezone.now()
-    qs = (Ad.objects.filter(status=Ad.Status.ACTIVE)
-          .filter(Q(image_checked_at__isnull=True) |
-                  Q(image_checked_at__lt=now - timedelta(hours=20)))
-          .order_by(F("image_checked_at").asc(nulls_first=True))
-          .only("code", "primary_image_url", "image_urls")[:limit])
+    ads = list(
+        Ad.objects.filter(status=Ad.Status.ACTIVE)
+        .filter(Q(image_checked_at__isnull=True) |
+                Q(image_checked_at__lt=now - timedelta(hours=20)))
+        .order_by(F("image_checked_at").asc(nulls_first=True))
+        .only("code", "primary_image_url", "image_urls", "image_dead_at")[:limit]
+    )
     counts: Counter = Counter()
+    to_update: list[Ad] = []
     streak = 0
-    for ad in qs:
-        verdict = cover_status(ad.primary_image_url or next(iter(ad.image_urls or []), ""))
-        counts[verdict] += 1
-        if verdict == "unknown":
-            streak += 1
-            if streak >= IMAGE_SWEEP_UNKNOWN_STREAK:
-                counts["stopped_early"] = 1
+    stopped = False
+    with ThreadPoolExecutor(max_workers=_IMAGE_SWEEP_WORKERS) as pool:
+        for i in range(0, len(ads), _IMAGE_SWEEP_CHUNK):
+            chunk = ads[i:i + _IMAGE_SWEEP_CHUNK]
+            urls = [ad.primary_image_url or next(iter(ad.image_urls or []), "") for ad in chunk]
+            verdicts = list(pool.map(cover_status, urls))
+            checked_at = timezone.now()
+            for ad, verdict in zip(chunk, verdicts, strict=True):
+                counts[verdict] += 1
+                if verdict == "unknown":
+                    streak += 1
+                    if streak >= IMAGE_SWEEP_UNKNOWN_STREAK:
+                        counts["stopped_early"] = 1
+                        stopped = True
+                        break
+                    continue
+                streak = 0
+                ad.image_checked_at = checked_at
+                ad.image_dead_at = None if verdict == "alive" else (ad.image_dead_at or checked_at)
+                to_update.append(ad)
+            if stopped:
                 break
-            continue
-        streak = 0
-        Ad.objects.filter(pk=ad.pk).update(
-            image_checked_at=timezone.now(),
-            image_dead_at=(None if verdict == "alive"
-                           else Coalesce(F("image_dead_at"), timezone.now())),
-        )
+    if to_update:
+        Ad.objects.bulk_update(to_update, ["image_checked_at", "image_dead_at"], batch_size=200)
     return dict(counts)
 
 
