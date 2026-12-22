@@ -1,8 +1,8 @@
 /**
  * Account: change password, and sign out every device.
  *
- * Forgot-password by email does not exist — this host has no mail backend.
- * A locked-out user needs an operator to set a password in Django admin.
+ * A locked-out reader uses /reset-password, which is off until the server has
+ * mail settings; until then an operator sets a password in Django admin.
  */
 import { useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";

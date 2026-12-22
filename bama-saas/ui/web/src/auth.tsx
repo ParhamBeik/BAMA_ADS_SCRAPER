@@ -19,7 +19,7 @@ export interface AuthUser {
 interface AuthResponse extends Partial<AuthUser> {
   authenticated?: boolean;
   user?: AuthUser | null;
-  features?: { ml?: boolean };
+  features?: { ml?: boolean; password_reset?: boolean };
 }
 
 interface AuthState {
@@ -27,6 +27,8 @@ interface AuthState {
   loading: boolean;
   /** Server switch `ML_ENABLED`; every learned-model surface hides when false. */
   mlEnabled: boolean;
+  /** False until the server's mail settings are filled in. */
+  resetEnabled: boolean;
   login: (email: string, password: string) => Promise<void>;
   register: (email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
@@ -40,6 +42,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [loading, setLoading] = useState(true);
   const [mlEnabled, setMlEnabled] = useState(false);
+  const [resetEnabled, setResetEnabled] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -48,6 +51,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .then((u) => {
         if (cancelled) return;
         setMlEnabled(u.features?.ml === true);
+        setResetEnabled(u.features?.password_reset === true);
         // Anonymous users receive the valid 200 envelope
         // `{authenticated: false, user: null}`. Keep accepting the legacy
         // top-level user shape so a rolling deploy cannot log out a live user.
@@ -100,8 +104,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo(
-    () => ({ user, loading, mlEnabled, login, register, logout }),
-    [user, loading, mlEnabled, login, register, logout],
+    () => ({ user, loading, mlEnabled, resetEnabled, login, register, logout }),
+    [user, loading, mlEnabled, resetEnabled, login, register, logout],
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

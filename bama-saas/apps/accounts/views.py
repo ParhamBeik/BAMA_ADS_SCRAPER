@@ -16,7 +16,9 @@ import logging
 
 from django.conf import settings
 from django.contrib.auth import authenticate, login, logout, update_session_auth_hash
+from django.contrib.auth.password_validation import validate_password
 from django.contrib.sessions.models import Session
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError
 from django.db.models import Subquery
 from django.utils import timezone
@@ -29,6 +31,7 @@ from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
+from apps.accounts import password_reset
 from apps.accounts.digest import DIGEST_CAP, _digest_row, _digest_trends
 from apps.accounts.models import AlertDelivery, AlertRule, Favorite, User, Watchlist
 from apps.accounts.serializers import (
@@ -38,6 +41,8 @@ from apps.accounts.serializers import (
     FavoriteSerializer,
     LoginSerializer,
     PasswordChangeSerializer,
+    PasswordResetConfirmSerializer,
+    PasswordResetRequestSerializer,
     RegisterSerializer,
     WatchlistSerializer,
 )
@@ -66,7 +71,8 @@ class MeView(APIView):
         The envelope keeps `id`/`email` at the top level too, so the existing
         client, which reads the payload directly, does not break on deploy.
         """
-        features = {"ml": settings.ML_ENABLED}
+        features = {"ml": settings.ML_ENABLED,
+                    "password_reset": settings.PASSWORD_RESET_ENABLED}
         if not request.user.is_authenticated:
             return Response({"user": None, "authenticated": False, "features": features})
         payload = _user_payload(request.user)
@@ -202,7 +208,7 @@ class PasswordChangeView(APIView):
     Keeps *this* session (``update_session_auth_hash``). Other browser sessions
     die on the next request because Django stores a password-derived hash in
     the session. JWT refresh tokens are blacklisted here because that hash does
-    not apply to them. There is no email reset: this host has no mail backend.
+    not apply to them.
     """
 
     permission_classes = [IsAuthenticated]
@@ -225,6 +231,58 @@ class PasswordChangeView(APIView):
         update_session_auth_hash(request, user)
         tokens_revoked = _blacklist_tokens(user)
         return Response({"ok": True, "tokens_revoked": tokens_revoked})
+
+
+def _reset_is_off() -> Response:
+    return Response({"detail": "Password reset by email is not switched on."},
+                    status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+
+class PasswordResetRequestView(APIView):
+    """Ask for a reset link. The same answer, in the same time, for every address."""
+
+    permission_classes = [AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "password"
+
+    def post(self, request):
+        if not settings.PASSWORD_RESET_ENABLED:
+            return _reset_is_off()
+        serializer = PasswordResetRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        password_reset.request_reset(serializer.validated_data["email"])
+        return Response({"ok": True}, status=status.HTTP_202_ACCEPTED)
+
+
+class PasswordResetConfirmView(APIView):
+    """Set a new password with a mailed link.
+
+    Does not sign the caller in. Existing sessions die with the old password
+    hash; refresh tokens do not depend on it, so they are blacklisted.
+    """
+
+    permission_classes = [AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "password"
+
+    def post(self, request):
+        if not settings.PASSWORD_RESET_ENABLED:
+            return _reset_is_off()
+        serializer = PasswordResetConfirmSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        user = password_reset.user_for(data["uid"], data["token"])
+        if user is None:
+            return Response({"token": ["This link is no longer valid."]},
+                            status=status.HTTP_400_BAD_REQUEST)
+        try:
+            validate_password(data["new_password"], user=user)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError({"new_password": exc.messages}) from exc
+        user.set_password(data["new_password"])
+        user.save(update_fields=["password"])
+        _blacklist_tokens(user)
+        return Response({"ok": True})
 
 
 class FavoriteViewSet(viewsets.ModelViewSet):

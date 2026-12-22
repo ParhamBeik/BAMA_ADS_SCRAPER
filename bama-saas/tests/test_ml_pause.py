@@ -27,6 +27,6 @@ def test_paused_ml_steps_are_recorded_as_skipped_without_failing_the_run(paused,
 
 @pytest.mark.django_db
 def test_paused_ml_is_hidden_from_the_api_and_health(paused, api_client, anonymous_client):
-    assert anonymous_client.get("/api/auth/me/").json()["features"] == {"ml": False}
+    assert anonymous_client.get("/api/auth/me/").json()["features"]["ml"] is False
     assert api_client.get("/api/analytics/deal-scores/?band=ml").status_code == 404
     assert check_model_staleness().ok
