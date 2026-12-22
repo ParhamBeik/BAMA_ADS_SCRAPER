@@ -2293,6 +2293,8 @@ def test_alert_telegram_delivery_retries_separately(member, deal_market, monkeyp
     assert AlertDelivery.objects.filter(user=user, telegram_sent=False).exists()
 
     monkeypatch.setattr("apps.core.notify.send_telegram", lambda *_: True)
+    # Three days late still goes out: an outage must not swallow the message.
+    AlertDelivery.objects.update(created_at=timezone.now() - timedelta(days=3))
     assert send_alerts()["sent"] > 0
     assert not AlertDelivery.objects.filter(user=user, telegram_sent=False).exists()
 
