@@ -40,6 +40,7 @@ flowchart TD
 ```mermaid
 flowchart TD
   L["/login"] <--> S["/signup"]
+  L --> R["/reset-password"]
   L -->|valid| H["/"]
   M["/methodology (signed out)"] -->|Login| L
   M -->|Signup| S
