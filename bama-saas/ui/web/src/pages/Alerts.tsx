@@ -21,7 +21,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useMlEnabled } from "../auth";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { BellOff, Pencil, Plus, Trash2, X } from "lucide-react";
 import { api } from "../api";
 import type { Paginated } from "../api";
@@ -29,9 +29,6 @@ import { Async, BamaLink, Card, Fa, NumberInput, Table, Thumb, HowWeKnow, humanE
 import { km, num, parseBudget, pct, toman } from "../format";
 import { ModelCombobox } from "../components/ModelCombobox";
 import { useBrands } from "../catalogue";
-import {
-  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
-} from "../components/ui/select";
 import { Button } from "../components/ui/button";
 import { Label } from "../components/ui/label";
 import { Switch } from "../components/ui/switch";
@@ -87,14 +84,32 @@ const MAX_CARS = 10;
 
 const MIN_PEERS = 8;
 
-function RuleForm({ rule, onDone }: { rule?: Rule; onDone: () => void }) {
+function RuleForm({
+  rule,
+  initialModel,
+  onDone,
+}: {
+  rule?: Rule;
+  initialModel?: { id: string; label: string };
+  onDone: () => void;
+}) {
   const mlEnabled = useMlEnabled();
   const client = useQueryClient();
-  const [cars, setCars] = useState<PickedCar[]>(() => (rule?.cars ?? []).map((c) => ({
-    kind: c.kind, id: String(c.id), brand: c.brand_slug,
-    label: c.kind === "brand" ? `همه‌ی ${c.brand}` : `${c.brand} ${c.model}`,
-  })));
+  const [brandQuery, setBrandQuery] = useState("");
+  const [cars, setCars] = useState<PickedCar[]>(() => {
+    const existing = (rule?.cars ?? []).map((c) => ({
+      kind: c.kind, id: String(c.id), brand: c.brand_slug,
+      label: c.kind === "brand" ? `همه‌ی ${c.brand}` : `${c.brand} ${c.model}`,
+    }));
+    if (existing.length || !initialModel) return existing;
+    return [{ kind: "model", id: initialModel.id, label: initialModel.label, brand: "" }];
+  });
   const { list: brandList } = useBrands();
+  const filteredBrands = brandQuery.trim()
+    ? brandList.filter((b) =>
+        b.name_fa.includes(brandQuery.trim()) || b.slug.toLowerCase().includes(brandQuery.trim().toLowerCase())
+      ).slice(0, 8)
+    : [];
   // A brand and one of its models do not sit side by side: the server reads
   // that pair as "only this model" (`car_scope_q`), so "all Peugeot" beside a
   // 206 alerted on 206s alone. The newer pick replaces the other.
@@ -176,19 +191,34 @@ function RuleForm({ rule, onDone }: { rule?: Rule; onDone: () => void }) {
               brand: picked.brand_slug,
             })}
           />
-          <Select value="" onValueChange={(slug) => {
-            const b = brandList.find((x) => x.slug === slug);
-            if (b) addCar({ kind: "brand", id: b.slug, label: `همه‌ی ${b.name_fa}`, brand: b.slug });
-          }}>
-            <SelectTrigger aria-label="افزودن همه‌ی مدل‌های یک برند">
-              <SelectValue placeholder="یا همه‌ی مدل‌های یک برند" />
-            </SelectTrigger>
-            <SelectContent>
-              {brandList.map((b) => (
-                <SelectItem key={b.slug} value={b.slug}><Fa>{b.name_fa}</Fa></SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <div className="relative">
+            <input
+              type="search"
+              className={field}
+              value={brandQuery}
+              placeholder="یا جست‌وجوی برند (همه‌ی مدل‌ها)…"
+              aria-label="جست‌وجوی برند برای همه‌ی مدل‌ها"
+              onChange={(e) => setBrandQuery(e.target.value)}
+            />
+            {filteredBrands.length > 0 && (
+              <ul className="border-border bg-panel absolute z-20 mt-1 max-h-48 w-full overflow-y-auto rounded-md border p-1 shadow-md">
+                {filteredBrands.map((b) => (
+                  <li key={b.slug}>
+                    <button
+                      type="button"
+                      className="hover:bg-accent w-full rounded px-2 py-1 text-right text-sm"
+                      onClick={() => {
+                        addCar({ kind: "brand", id: b.slug, label: `همه‌ی ${b.name_fa}`, brand: b.slug });
+                        setBrandQuery("");
+                      }}
+                    >
+                      <Fa>{b.name_fa}</Fa>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
         </div>
         <label className="grid gap-1.5">
           <span className="text-muted-foreground text-xs font-semibold">
@@ -280,10 +310,10 @@ function RuleForm({ rule, onDone }: { rule?: Rule; onDone: () => void }) {
   );
 }
 
-function Rules() {
+function Rules({ initialModel }: { initialModel?: { id: string; label: string } }) {
   const mlEnabled = useMlEnabled();
   const client = useQueryClient();
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState(Boolean(initialModel));
   const [editing, setEditing] = useState<Rule | null>(null);
   const { offer, bar } = useUndo();
   const rules = useQuery({
@@ -320,14 +350,14 @@ function Rules() {
       title="قاعده‌های اعلان"
       action={
         !adding && (
-          <Button variant="outline" size="sm" onClick={() => setAdding(true)}>
+          <Button variant="outline" size="sm" onClick={() => { setEditing(null); setAdding(true); }}>
             <Plus className="size-4" /> قاعده تازه
           </Button>
         )
       }
     >
-      {adding && <RuleForm onDone={() => setAdding(false)} />}
-      {editing && <RuleForm key={editing.id} rule={editing} onDone={() => setEditing(null)} />}
+      {adding && <RuleForm initialModel={initialModel} onDone={() => setAdding(false)} />}
+      {!adding && editing && <RuleForm key={editing.id} rule={editing} onDone={() => setEditing(null)} />}
       <Async query={rules} shape="table" empty="هنوز قاعده‌ای نساخته‌اید.">
         {(data) =>
           data.results.length ? (
@@ -405,6 +435,11 @@ function Rules() {
 export function Alerts() {
   const mlEnabled = useMlEnabled();
   const client = useQueryClient();
+  const [searchParams] = useSearchParams();
+  const prefillModel = searchParams.get("model");
+  const initialModel = prefillModel
+    ? { id: prefillModel, label: searchParams.get("label") || `مدل #${prefillModel}` }
+    : undefined;
   const feed = useQuery({
     queryKey: ["alerts"],
     queryFn: ({ signal }) => api.get<Paginated<Alert>>("/api/alerts/", signal),
@@ -434,7 +469,14 @@ export function Alerts() {
   // No rule and nothing received: the empty inbox said only "make a rule
   // below", so the rule maker comes first and stands alone.
   if (rules.data?.results.length === 0 && feed.data?.results.length === 0) {
-    return <div className="stack"><Rules /></div>;
+    return (
+      <div className="stack">
+        <p className="stat-sub">
+          اعلان‌ها هر ۱۵ دقیقه از روی فهرست معامله‌ها ساخته می‌شوند. یک قاعده بسازید تا وقتی آگهی مناسبی پیدا شد خبر بگیرید.
+        </p>
+        <Rules initialModel={initialModel} />
+      </div>
+    );
   }
 
   return (
@@ -505,7 +547,7 @@ export function Alerts() {
         }
       </Async>
 
-      <Rules />
+      <Rules initialModel={initialModel} />
     </div>
   );
 }

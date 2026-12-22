@@ -383,6 +383,23 @@ class Ad(models.Model):
                 fields=("status", "publish_at"), name="ad_scorable_idx",
                 condition=Q(current_price__gt=0, is_verified=True, price_basis_unclear=False),
             ),
+            models.Index(
+                fields=("status", "publish_at"),
+                name="ad_scorable_clean_idx",
+                condition=Q(
+                    status="active",
+                    current_price__gt=10_000_000,
+                    is_verified=True,
+                    price_basis_unclear=False,
+                    image_dead_at__isnull=True,
+                    has_high_outlier=False,
+                ),
+            ),
+            models.Index(
+                fields=("status", "model", "year", "current_price"),
+                name="ad_filter_model_yr_price_idx",
+                condition=Q(current_price__gt=0),
+            ),
         ]
 
     def save(self, *args, **kwargs):
@@ -606,6 +623,7 @@ class ArchivedImage(models.Model):
     relative_path = models.CharField(max_length=160, unique=True)
     content_type = models.CharField(max_length=32)
     byte_size = models.PositiveIntegerField()
+    dhash = models.CharField(max_length=16, blank=True, default="", db_index=True)
     archived_at = models.DateTimeField(default=timezone.now)
     backed_up_at = models.DateTimeField(null=True, blank=True)
 
@@ -710,6 +728,10 @@ class ListingEpisode(models.Model):
                 fields=("ad",), condition=models.Q(ended_at__isnull=True),
                 name="uq_episode_one_open_per_ad",
             ),
+        ]
+        indexes = [
+            models.Index(fields=("ad", "started_at"), name="ep_ad_started_idx"),
+            models.Index(fields=("started_at", "ad"), name="ep_started_ad_idx"),
         ]
 
     @property
@@ -865,6 +887,7 @@ class DailyInventorySnapshot(models.Model):
         ]
         indexes = [
             models.Index(fields=("model", "date"), name="snap_model_date_idx"),
+            models.Index(fields=("date", "model"), name="snap_dt_model_idx"),
             models.Index(fields=("model", "variant", "year_jalali", "date"),
                          name="snap_cohort_date_idx"),
         ]

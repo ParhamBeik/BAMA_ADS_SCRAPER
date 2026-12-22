@@ -1515,7 +1515,7 @@ def _compute_deal_scores(*, model_id: int | None = None,
     # Again on commit: until then other readers still see the old rows and
     # could cache a window measured from them.
     cache.delete(_WINDOW_CACHE_KEY)
-    transaction.on_commit(lambda: cache.delete(_WINDOW_CACHE_KEY))
+    transaction.on_commit(lambda: (cache.delete(_WINDOW_CACHE_KEY), deal_window()))
     # The haircuts are NOT dropped here: unlike the window, a full rebuild has
     # just re-measured them from the same rows and `condition_haircuts` already
     # wrote that answer through. Deleting it would force the next reader to

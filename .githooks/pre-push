@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Runs CI's fast checks before every push, so code that fails them never reaches
+# GitHub (and never sends a failure email). One-time setup per clone:
+#   git config core.hooksPath .githooks
+# Tests need PostgreSQL, so they still run in CI only; run them yourself first
+# when you change backend code (see AGENTS.md "Required checks").
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)/bama-saas"
+
+echo "pre-push: Python lint (same as CI's lint job)"
+uvx --quiet ruff check . || {
+  echo "pre-push: lint failed. Fix it (uvx ruff check --fix .) and push again." >&2
+  exit 1
+}
