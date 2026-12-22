@@ -61,6 +61,7 @@ from apps.core.quality import (
     verified_by_ad,
     without_cohort_outliers,
 )
+from apps.core.sync import sync_rows
 
 # A cohort needs this many priced peers before it has an opinion worth quoting.
 MIN_PEERS = 8
@@ -1496,15 +1497,12 @@ def _compute_deal_scores(*, model_id: int | None = None,
         ))
 
     # Inside `compute_deal_scores`' transaction and lock: readers never see
-    # the board between the delete and the insert, and a concurrent rebuild
-    # (hot tick, admin refresh, a full cadence) waits instead of inserting on
-    # top of this one and tripping the one-row-per-ad constraint.
-    if model_id is not None:
-        DealScoreCache.objects.filter(ad__model_id=model_id).delete()
-    else:
-        DealScoreCache.objects.all().delete()
-    if objs:
-        DealScoreCache.objects.bulk_create(objs, batch_size=500)
+    # the board half-written, and a concurrent rebuild (hot tick, admin
+    # refresh, a full cadence) waits instead of interleaving with this one.
+    # Only the difference is written: most scores are unchanged between ticks,
+    # and the old delete-all + insert-all made 70M inserts to keep 19k rows.
+    sync_rows(DealScoreCache, objs, key=("ad_id",),
+              existing=_stored_scores(model_id, [o.ad_id for o in objs]))
     for batch in (explained_low, cleared_low):
         if batch:
             Ad.objects.bulk_update(batch, ["cohort_flags"], batch_size=500)
@@ -1531,6 +1529,23 @@ def _compute_deal_scores(*, model_id: int | None = None,
         "outliers_cleared": outliers["cleared"],
         "suspects": suspects,
     }
+
+
+def _stored_scores(model_id, ad_ids) -> list[DealScoreCache]:
+    """The score rows a rebuild of ``model_id`` replaces, each one once.
+
+    Includes rows for ``ad_ids`` that are not filed under the model, so such an
+    ad is updated rather than inserted twice. Two queries, because an OR across
+    both tables can use neither index: it read 91k pages for one model on the
+    VPS, against 3k for the first query here. The second is usually skipped.
+    """
+    if model_id is None:
+        return list(DealScoreCache.objects.order_by())
+    rows = list(DealScoreCache.objects.filter(ad__model_id=model_id).order_by())
+    missing = set(ad_ids) - {r.ad_id for r in rows}
+    if missing:
+        rows += DealScoreCache.objects.filter(ad_id__in=missing).order_by()
+    return rows
 
 
 def refresh_cohort_deal_scores(model_ids) -> dict:
