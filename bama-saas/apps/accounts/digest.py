@@ -58,7 +58,7 @@ def _digest_trends(rows: list[Watchlist]) -> dict[int, dict]:
     (``research.read_indexes``) rather than one per row. The trim and model-year
     scopes have no stored series and are computed from daily snapshots; those
     stay one query each — an index range scan over a single cohort, served by
-    ``snap_cohort_date_idx`` — but they are cached now, so a reload is free.
+    ``uq_snapshot_market_date`` — but they are cached now, so a reload is free.
 
     Measured before this existed: fifteen followed cars cost seventeen queries,
     one per row, none of them cached, on every load of Saved.

@@ -168,7 +168,7 @@ def test_watchlist_digest_cost_does_not_grow_with_the_number_followed(member, a_
 
     Trim and model-year scopes have no persisted series and are computed from
     daily snapshots. They stay per scope by design: each is an index range scan
-    over one cohort (``snap_cohort_date_idx``), and they share the Analyse
+    over one cohort (``uq_snapshot_market_date``), and they share the Analyse
     screen's cache key, so the repeat cost across readers and reloads is zero.
     This test is about the row-shaped half, which is the one that was unbounded.
     """
