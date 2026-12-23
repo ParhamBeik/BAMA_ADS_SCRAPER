@@ -764,7 +764,9 @@ def fitted(catalog, settings, tmp_path):
     ]
     bodies = ["بدون رنگ", "خط و خش جزیی", "دو لکه رنگ", "تصادفی"]
     ads = []
-    for i in range(1400):
+    # Only cars with eight live peers train, and calibrating an 80% band to within
+    # 8 points needs hundreds of them: at 1,400 ads chance alone moved it by 8.
+    for i in range(3000):
         year = rng.choice([1396, 1398, 1400, 1402])
         mileage = rng.randint(0, 250_000)
         body = rng.choice(bodies)
