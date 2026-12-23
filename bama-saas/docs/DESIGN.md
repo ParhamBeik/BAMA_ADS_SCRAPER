@@ -6,8 +6,9 @@ Parham picked this look on 2026-12-23 from three finished samples. Every public 
 similar ads come first and are exact. Cars are shown large, and each page is a few clear, full-width
 sections.
 
-The mix itself has not been drawn as one page yet. Draw the front page first, compare it with this
-guide, and correct the guide where the page proves it wrong.
+The mix is drawn: Parham approved the front, list and car pages on 2026-12-23, and the front page is
+built from that drawing. This guide was corrected where real data proved it wrong. The parts live in `ui/web/src/components/PriceParts.tsx` and `PictureCard.tsx`, and
+their colours in the two `:root` blocks of `styles.css`.
 
 ## Rules that never change
 
@@ -48,7 +49,8 @@ is different for every group of cars.
 | ink | `#141414` | `#f3f2ee` | text, main button |
 | soft | `#5c5c58` | `#b3b1aa` | second line |
 | rule | `#dcdbd5` | `#3a3b3e` | thin lines |
-| panel | `#f4f3ee` | `#232427` | photo frame, quiet section |
+| panel | `#f4f3ee` | `#232427` | photo frame, first section, trends |
+| deep | `#141414` | `#2b2c30` | the account section, with white text |
 | tape | `#ffd60a` | `#e9c100` | the price tape, the logo |
 | tape ink | `#17150a` | `#17150a` | everything on the tape |
 | needle | `#c4001a` | `#c4001a` | this car on the tape |
@@ -79,17 +81,24 @@ above measures at least 4.5:1 on `bg` and `panel`; `npm run check:contrast` must
   plate on cards, rows and the car page.
 - **Price tape.** A full-width yellow ruler with real prices at the ticks. One dot is one similar ad,
   the shaded part is the middle half of them, and the red needle is this car. One tape per page.
+  The front page has no needle, because no car is chosen there. A model mixes trims and years, so its
+  tape shows one like-for-like group: a trustworthy range first, then used cars, then the most ads.
 - **Price strip.** The small version, on every car card: the middle half as a bar, the usual price as
-  a line, this car as a coloured mark, and the gap in words. All strips in one list share one scale.
+  a line, this car as a coloured mark, and the gap in words. All strips in one list share one scale, from
+  20% under the usual price to 20% over it, said once under the cards. The gap in words stays at the
+  right edge and never follows the mark, which cut it off in narrow cards.
 - **Picture card.** From the showroom: a large photo across the card, then name, trim and year, the
   plate, the strip, and one line with mileage, city and days on sale. The save button sits on the
-  photo. The card stays white (or dark); only the plate and the strip carry the verdict's colour.
+  photo. The card has a thin border, and stays white (or dark); only the plate and the strip carry the verdict's colour.
 - **Price steps.** A stepped line of this ad's price since its first day, each step labelled.
 - **Days on sale.** One bar against the usual number of days for the model.
-- **Model trend.** One line over a year with a price at both ends. With too few ads, say so instead.
+- **Model trend.** One line from our first day of data, 14 Tir 1405, until a full year exists. The
+  heading names that start, never "a year". It shows the change in percent, because the index follows
+  like-for-like prices and has no single price at its ends. With too few ads, say so instead.
 
 Photos are the seller's own. The drawings in the samples were stand-ins. With no photo, show the
-quiet panel with the model's name, never a picture of another car.
+quiet panel with the model's name, never a picture of another car. The front page's large photo is one
+real ad from the group on the tape, says so, and opens that ad. Without one, its space closes.
 
 ## Pages
 
@@ -97,7 +106,7 @@ Strangers need four pages. Everything personal stays on one page behind the acco
 
 | Page | Sections, in order |
 | --- | --- |
-| Front `/` | «این خودرو چند می‌ارزد؟» with search and the tape · cars below the usual price, as picture cards · yearly trend of popular models · what an account is for |
+| Front `/` | «این خودرو چند می‌ارزد؟» with search beside a large photo, and the tape · cars below the usual price, as picture cards · trend of popular models since our data began · what an account is for |
 | Cars `/cars` | filters and sorting · picture cards |
 | One car `/listing/:code` | large photo with name and trim · plate, gap in words, facts, «دیدن آگهی در باما» and save · the tape · price steps, days on sale, model trend · similar cars |
 | One model `/price` | the tape · trend · its cars |
@@ -123,7 +132,7 @@ Old addresses must keep redirecting, as they do now. Removing a page is its own 
 - Content is at most 1200 px wide. The tape and coloured sections run edge to edge.
 - One idea per section, with 30 to 56 px of space above and below, and one heading that states the
   finding («۲ بار ارزان‌تر شده»), not the topic («تاریخچه قیمت»).
-- Cards: three in a row on desktop, one on a phone.
+- Cards: three in a row on desktop, one on a phone. The front page shows six, and four on a phone.
 - Corners are 6 to 8 px. No shadows and no gradients.
 - On a phone (393 px) nothing scrolls sideways except filter chips, and buttons are at least 44 px high.
 - Light and dark are both finished designs. Check every page in both, at 1280 px and 393 px.

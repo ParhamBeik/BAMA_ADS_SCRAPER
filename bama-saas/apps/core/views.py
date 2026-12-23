@@ -299,6 +299,15 @@ def model_explore(request, model_pk: int):
     return Response(cached(key, EXPLORE_CACHE_SECONDS, produce))
 
 
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def model_tape(request, model_pk: int):
+    """The front page's price tape: one comparable group and its asking prices."""
+    get_object_or_404(Model, pk=model_pk)
+    return Response(cached(cache_key("tape", {"model": model_pk}), EXPLORE_CACHE_SECONDS,
+                           lambda: explorer.model_tape(model_pk)))
+
+
 # Everything `GET /api/ads/` actually reads: the filterset's own names, the two
 # DRF backends' parameters, and the one local flag. Derived from `AdFilter`
 # rather than restated, so a filter added there is accepted here without a
@@ -908,19 +917,25 @@ def deal_scores(request):
         if hi is not None:
             qs = qs.filter(components__peer_count__lt=hi)
 
+    # The unfiltered board is the same for every reader and took 4.5 s under
+    # load (audit 2026-10-29): it filters JSON fields over every scored car.
+    shared_board = set(params) <= {"band", "limit", "offset"}
+
     def produce():
+        page = list(qs[offset:offset + limit])
+        # Half a second for a page of cars, so only the cached board carries it.
+        usual = explorer.usual_prices([o.ad for o in page]) if shared_board else {}
         return {
             "count": qs.count(), "limit": limit, "offset": offset, "band": band,
             # The thresholds the page is standing on, so the screen can state
             # them rather than describing a filter it does not know the value of.
             "window": window,
-            "results": [_deal_score_row(o, now=now) for o in qs[offset:offset + limit]],
+            "results": [{**_deal_score_row(o, now=now), "usual": usual.get(o.ad_id)}
+                        for o in page],
             "as_of": now,
         }
 
-    # The unfiltered board is the same for every reader and took 4.5 s under
-    # load (audit 2026-10-29): it filters JSON fields over every scored car.
-    if set(params) <= {"band", "limit", "offset"}:
+    if shared_board:
         # Keyed on the window too: a rebuild recomputes it, so a fresh board
         # never waits out the old one's TTL.
         key = cache_key("deals:board", {"band": band, "limit": limit, "offset": offset,
