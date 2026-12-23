@@ -36,6 +36,7 @@ from apps.core.quality import exclude_unclear_price, verified
 from apps.core.sync import sync_rows
 from apps.ml import features, registry
 from apps.ml.models import AdPrediction, MLModel
+from apps.ml.train import PRICE_TARGET
 
 logger = logging.getLogger("bama.ml")
 
@@ -163,7 +164,14 @@ def _apply_price(rows, predictions, art) -> None:
     # accounts of a car on screen can always be reconciled by the reader.
     # A car with no cached valuation gets no learned price either: a refusal,
     # which every surface already renders, rather than an unanchored guess.
-    anchored = art["payload"].get("target") == "log_ratio_to_peer_median"
+    target = art["payload"].get("target")
+    if target == "log_ratio_to_peer_median":
+        # Fitted before 2026-12-23 as a ratio to the training window's median,
+        # not to live peers. Multiplying it by a live median served estimates
+        # ~30% too high, so these artifacts get no learned price at all.
+        logger.warning("ml.price_refused reason=ratio_not_to_live_peers")
+        return
+    anchored = target == PRICE_TARGET
     medians: dict[str, float] = {}
     if anchored:
         medians = {

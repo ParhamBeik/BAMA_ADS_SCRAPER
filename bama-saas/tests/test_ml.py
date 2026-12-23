@@ -760,11 +760,11 @@ def fitted(catalog, settings, tmp_path):
     now = djtz.now()
     variants = [catalog["variant"]] + [
         Variant.objects.create(model=catalog["model"], name_fa=f"تیپ {i}")
-        for i in range(1, 4)
+        for i in range(1, 2)
     ]
     bodies = ["بدون رنگ", "خط و خش جزیی", "دو لکه رنگ", "تصادفی"]
     ads = []
-    for i in range(900):
+    for i in range(1400):
         year = rng.choice([1396, 1398, 1400, 1402])
         mileage = rng.randint(0, 250_000)
         body = rng.choice(bodies)
@@ -828,7 +828,10 @@ def test_a_trained_model_is_registered_with_its_promotion_decision(fitted):
     assert record.metrics["promotion"]["reason"]
     assert record.training_rows > 0
     assert record.trained_through is not None
-    assert record.feature_spec["columns"] == list(features.COLUMNS)
+    # Without `days_listed`: over months of rows it is the date, and the model
+    # used it to learn inflation instead of the car.
+    assert record.feature_spec["columns"] == [
+        c for c in features.COLUMNS if c != "days_listed"]
 
 
 @pytest.mark.slow
@@ -875,11 +878,10 @@ def test_promotion_retires_the_incumbent_so_exactly_one_model_is_ever_live(fitte
 
 
 @pytest.mark.slow
-def test_input_drift_does_not_report_the_passage_of_time_as_drift(fitted):
-    """`days_listed` is `now - publish_at`. Rebuilding the training rows with
-    today's clock ages every one of them by however long ago the model was
-    fitted, which read as a PSI of 8.0 and pinned the verdict at "unstable"
-    forever — the failure mode that gets a monitor ignored."""
+def test_input_drift_only_watches_what_the_price_model_reads(fitted):
+    """`days_listed` once read as a PSI of 8.0 and pinned the verdict at
+    "unstable" forever. The price model no longer reads it, so it must not be
+    reported on; what it does read has not drifted here."""
     from apps.ml.inference import score_all
     from apps.ml.monitoring import input_drift
 
@@ -887,8 +889,9 @@ def test_input_drift_does_not_report_the_passage_of_time_as_drift(fitted):
     report = input_drift()
     if not report["available"]:
         pytest.skip(f"drift unavailable: {report['reason']}")
-    days = next(f for f in report["features"] if f["feature"] == "days_listed")
-    assert days["psi"] is None or days["psi"] < 1.0
+    by_name = {f["feature"]: f["psi"] for f in report["features"]}
+    assert "days_listed" not in by_name
+    assert by_name["mileage"] is not None and by_name["mileage"] < 1.0
 
 
 # ===========================================================================
@@ -1092,6 +1095,21 @@ def test_live_error_is_reported_as_a_ratio_against_the_holdout_that_promoted_it(
     # Signed and absolute are both reported because they disagree here: the
     # typical listing reads 10% underpriced while the tail is 20% the other way.
     assert report["signed_median_pct"] == 0.1
+
+
+def test_live_drift_compares_a_median_with_the_median_not_the_mean(catalog):
+    """December 2026: every estimate was ~30% too high and this ratio said 0.6,
+    because the exam's mean error (36%) was set by 42 absurd asking prices."""
+    from apps.ml.monitoring import prediction_drift
+
+    _active_price_model(metrics={"mape": 36.0, "median_ape": 7.0})
+    AdPrediction.objects.bulk_create([
+        AdPrediction(ad=_ad(catalog, f"med{i}"), price_p50=1_300_000_000, residual_pct=21.0)
+        for i in range(31)
+    ])
+    report = prediction_drift()
+    assert report["ratio"] == 3.0
+    assert report["signed_median_pct"] == 21.0
 
 
 def test_a_model_promoted_without_a_mape_gets_no_ratio_instead_of_a_zero_divide(catalog):
@@ -1309,29 +1327,59 @@ def test_a_growing_category_vocabulary_is_not_a_change_of_task():
 # ===========================================================================
 
 
-def test_the_cohort_band_is_the_thing_the_price_model_has_to_beat():
-    """`peer_distribution` already draws a p10..p90 on the listing page, so the
-    incumbent interval is real. Gating a quantile model against a *point*
-    estimator on a *point* metric judged it on the one thing it was not for."""
-    from apps.ml.train import _cohort_quantile_baseline
-
-    rows = [{"model_id": 1, "variant_id": 1, "year_jalali": 1400,
-             "current_price": p} for p in range(100, 1100, 100)]
-    band = _cohort_quantile_baseline(rows)
-
-    assert band[0.1][0] < band[0.5][0] < band[0.9][0]
+def _posted(code, day, price, **over):
+    return {"code": code, "model_id": 1, "variant_id": 1, "year_jalali": 1400,
+            "body_status": "بدون رنگ", "mileage": 50_000, "current_price": price,
+            "publish_at": NOW + timedelta(days=day), "removed_at": None,
+            "status": "active", "listing_fingerprint": code, **over}
 
 
-def test_a_cohort_too_thin_for_a_band_yields_no_comparison():
-    """Two order statistics from four cars is not an interval, and crediting the
-    model for beating one would be crediting it for the cohort's refusal."""
-    from apps.ml.train import _cohort_quantile_baseline
+def test_a_past_car_is_compared_with_the_cars_for_sale_that_day():
+    """The learned price is a ratio to this median, and the live site multiplies
+    it by today's. In a rising market the median of the whole history is far
+    under either, so the model used to learn the inflation and add it twice."""
+    from apps.ml.train import live_peer_bands
 
-    rows = [{"model_id": 1, "variant_id": 1, "year_jalali": 1400,
-             "current_price": p} for p in (100, 200, 300, 400)]
-    band = _cohort_quantile_baseline(rows)
+    old = [_posted(f"old{i}", i / 10, 1000, status="removed",
+                   removed_at=NOW + timedelta(days=30)) for i in range(20)]
+    new = [_posted(f"new{i}", 40 + i / 10, 2000 + i) for i in range(12)]
+    late = _posted("late", 50, 9_999)
+    bands = live_peer_bands(old + new + [late])
 
-    assert band[0.5][0] is None
+    p10, mid, p90 = bands["late"]
+    assert 2000 <= p10 < mid < p90 <= 2011  # no sold car, and not its own price
+    assert "new3" not in bands  # three cars for sale that day are not a market
+
+
+def test_a_car_never_prices_itself_through_a_twin_or_the_same_upload():
+    from apps.ml.train import live_peer_bands
+
+    peers = [_posted(f"p{i}", i, 1000 + i) for i in range(7)]
+    car = _posted("car", 20, 5000, listing_fingerprint="same")
+    twin = _posted("twin", 10, 5000, listing_fingerprint="same")
+    bulk = [_posted(f"bulk{i}", 20, 7000) for i in range(9)]
+
+    # Seven real peers plus a twin is still seven.
+    assert "car" not in live_peer_bands([*peers, twin, car])
+    # Nine more posted in the same instant are not evidence that existed before it.
+    assert "car" not in live_peer_bands([*peers, car, *bulk])
+    # A different condition or odometer class is a different car.
+    assert "car" not in live_peer_bands([*peers, _posted("new0", 9, 1000, mileage=0), car])
+    assert live_peer_bands([*peers, _posted("p7", 9, 1007), car])["car"][1] == 1003.5
+
+
+@pytest.mark.django_db
+def test_a_model_fitted_against_another_median_is_refused_not_served(catalog):
+    """Artifacts from before the fix stay on the volume. Serving one prints a
+    price ~30% too high, so there must be no learned price until the next fit."""
+    from apps.ml.inference import _apply_price
+
+    ad = _ad(catalog, "oldtarget")
+    prediction = AdPrediction(ad=ad)
+    _apply_price([{"code": ad.code}], {ad.code: prediction}, {"payload": {
+        "spec": features.FeatureSpec().to_json(), "boosters": {},
+        "target": "log_ratio_to_peer_median"}})
+    assert prediction.price_p50 is None
 
 
 @pytest.mark.slow

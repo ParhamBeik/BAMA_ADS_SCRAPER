@@ -25,12 +25,13 @@ import logging
 import math
 from collections import Counter, defaultdict
 from datetime import timedelta
+from statistics import median
 
 from django.conf import settings
 from django.utils import timezone
 
 from apps.core.models import Ad, ListingEpisode, Model
-from apps.core.quality import exclude_unclear_price, verified
+from apps.core.quality import exclude_unclear_price, peer_band, verified
 from apps.ml import features, metrics, registry
 from apps.ml.models import MLModel, ReviewDecision
 
@@ -39,7 +40,12 @@ logger = logging.getLogger("bama.ml")
 # Same sentinel the statistical scorer uses: below this a "price" is a unit
 # switch, not a car. Imported by value rather than reaching into pricing for it
 # would be a second definition, so it is imported.
-from apps.core.pricing import MIN_PLAUSIBLE_PRICE  # noqa: E402
+from apps.core.pricing import (  # noqa: E402
+    MIN_PEERS,
+    MIN_PLAUSIBLE_PRICE,
+    implausible_price,
+    percentile,
+)
 
 # Fraction of the (time-ordered) rows held back. 20% of a few weeks of listings
 # is a holdout that spans days rather than hours, which matters: a holdout one
@@ -68,10 +74,6 @@ EARLY_STOPPING_ROUNDS = 40
 # on a few hundred holdout rows and narrow enough that a 43% band — which is
 # what the first fit here produced — cannot pass.
 COVERAGE_TOLERANCE_PP = 8.0
-
-# A cohort needs this many cars before its own empirical p10/p90 is a band
-# rather than two order statistics. Matches `pricing.MIN_PEERS`.
-MIN_COHORT_FOR_QUANTILES = 8
 
 # How much worse than the peer median the point estimate may be before the model
 # is refused however good its band is. Not zero: the two are a statistical tie
@@ -171,41 +173,71 @@ def _refusal(name: str, reason: str, **detail) -> dict:
 # ---------------------------------------------------------------------------
 
 
-def _median_table(rows: list[dict]) -> dict:
-    """Cohort medians at three widths, for looking a peer median up later.
+# What the price model's learned ratio is a ratio *to*. Travels in the artifact,
+# and inference refuses any other value: see `live_peer_bands`.
+PRICE_TARGET = "log_ratio_to_live_peer_median"
 
-    Built once and used twice: the price model's *own* target is the gap to this
-    median, and the baseline it is judged against is this same median. Both must
-    come from the same rows in the same way or the comparison stops being
-    like-for-like.
+# `days_listed` is `now - publish_at`. Over months of training rows that is a
+# calendar, not a fact about the car, and the model used it as one: it learned
+# "newer rows cost more" and added that on top of today's median.
+PRICE_COLUMNS = tuple(c for c in features.COLUMNS if c != "days_listed")
+
+
+def live_peer_bands(rows: list[dict]) -> dict[str, tuple[float, float, float]]:
+    """``{code: (p10, median, p90)}`` of each car's peers on the day it was posted.
+
+    The same comparison the live site makes (`pricing.compute_deal_scores`):
+    same model, trim, year and condition band, cars still for sale at that
+    moment, at least ``MIN_PEERS`` of them. An ad without that many is absent,
+    exactly as it gets no learned price in production.
+
+    It has to be the *same* comparison because the model learns a ratio to it.
+    It used to learn a ratio to the median of the whole training window, which
+    in a market rising ~10% a month sat 24% under today's prices. So it learned
+    "+28%", passed its exam (7.3% median error), and serving added that +28% to
+    a median that was already today's: on 2026-12-23 the typical live estimate
+    was 30% too high and 18% of asks fell inside the "80%" band.
+
+    Only ads posted strictly earlier count, and never the car itself or a repost
+    of it, so no price can help grade its own prediction. Prices are the last
+    ones seen: a later price change on a peer is the one thing this knows that
+    the day itself did not.
     """
-    by_cohort: dict[tuple, list[int]] = defaultdict(list)
-    by_model_year: dict[tuple, list[int]] = defaultdict(list)
-    by_model: dict[int, list[int]] = defaultdict(list)
-    for r in rows:
-        price = r["current_price"]
-        if not price or not r["model_id"]:
+    pools: dict[tuple, list[dict]] = defaultdict(list)
+    waiting: dict[tuple, list[dict]] = defaultdict(list)
+    bands: dict[str, tuple[float, float, float]] = {}
+    for r in sorted(rows, key=lambda r: r["publish_at"]):
+        key = (r["model_id"], r["variant_id"], r["year_jalali"],
+               peer_band(r.get("body_status"), r.get("mileage")) or "unknown")
+        if None in key or not r["current_price"]:
             continue
-        by_model[r["model_id"]].append(price)
-        by_model_year[(r["model_id"], r["year_jalali"])].append(price)
-        by_cohort[(r["model_id"], r["variant_id"], r["year_jalali"])].append(price)
-    return {"cohort": by_cohort, "model_year": by_model_year, "model": by_model}
+        now = r["publish_at"]
+        # Rows posted at the very same instant (a dealer's bulk upload) wait
+        # until the clock moves, so neither can price the other.
+        if waiting[key] and waiting[key][0]["publish_at"] < now:
+            pools[key].extend(waiting.pop(key))
+        pools[key] = [p for p in pools[key] if _for_sale(p, now)]
+        prices = [p["current_price"] for p in pools[key] if not _same_car(p, r)]
+        if len(prices) >= MIN_PEERS:
+            bands[r["code"]] = (percentile(prices, 10), float(median(prices)),
+                                percentile(prices, 90))
+        waiting[key].append(r)
+    return bands
 
 
-def _median_for(table: dict, row: dict) -> float | None:
-    """This row's peer median, backing off model+year and then model."""
-    for name, key in (
-        ("cohort", (row["model_id"], row["variant_id"], row["year_jalali"])),
-        ("model_year", (row["model_id"], row["year_jalali"])),
-        ("model", row["model_id"]),
-    ):
-        values = table[name].get(key)
-        if values:
-            ordered = sorted(values)
-            mid = len(ordered) // 2
-            return float(ordered[mid] if len(ordered) % 2 else
-                         (ordered[mid - 1] + ordered[mid]) / 2)
-    return None
+def _for_sale(row: dict, at) -> bool:
+    if row.get("removed_at") is None:
+        # Removed on an unknown day: it cannot be placed in any day's market.
+        return row.get("status", Ad.Status.ACTIVE) == Ad.Status.ACTIVE
+    return row["removed_at"] > at
+
+
+def _same_car(a: dict, b: dict) -> bool:
+    return (a["code"] == b["code"]
+            or bool(a.get("listing_fingerprint"))
+            and a["listing_fingerprint"] == b.get("listing_fingerprint")
+            or a["code"] == b.get("reposted_from_id")
+            or b["code"] == a.get("reposted_from_id"))
 
 
 def train_price() -> dict:
@@ -218,15 +250,12 @@ def train_price() -> dict:
     gives an honest empirical quantile with no distributional assumption, and
     this price distribution is nothing like Gaussian.
 
-    The target is ``log(price) - log(peer_median)``, not ``log(price)``. Working
-    in log space at all is because prices span three orders of magnitude here
-    and squared error in toman space would let one 40B import dominate the fit
-    for every Pride in the catalogue. Working against the peer median is
-    because the first version, which predicted the level directly, could not
-    pass its own coverage veto on production data — and the diagnosis was not
-    overfitting but drift: this market inflates, so the price level of the
-    training window is not the price level of the holdout window a week later.
-    A ratio is stationary where a level is not.
+    The target is ``log(price) - log(live_peer_median)``, not ``log(price)``.
+    Log space because prices span three orders of magnitude and one 40B import
+    would otherwise dominate the fit for every Pride in the catalogue. Against
+    the peers for sale that day because this market inflates: a price level is
+    out of date within a week and a ratio to the same week's peers is not. See
+    ``live_peer_bands`` for what went wrong when the peers were a different day's.
 
     It also makes the model the right *shape* for this product. What is left to
     learn, once the cohort level is divided out, is precisely what a cohort
@@ -240,7 +269,12 @@ def train_price() -> dict:
     import lightgbm as lgb
     import numpy as np
 
-    rows = _rows(_population())
+    rows = _rows(_population(), extra_fields=("removed_at", "status"))
+    bands = live_peer_bands(rows)
+    peered = [r for r in rows if r["code"] in bands]
+    rows = [r for r in peered
+            if not implausible_price(r["current_price"], bands[r["code"]][1])]
+    implausible_rows = len(peered) - len(rows)
     train, holdout = time_split(rows)
     if len(train) < MIN_TRAIN_ROWS or len(holdout) < MIN_HOLDOUT_ROWS:
         return _refusal("price", "insufficient_rows",
@@ -261,50 +295,12 @@ def train_price() -> dict:
     if len(valid_rows) < MIN_HOLDOUT_ROWS:
         fit_rows, valid_rows = train, train  # too small to stop early; fit plainly
 
-    # --- The target is the gap against the peer median, not the price --------
-    #
-    # Fitting log(price) directly failed the coverage veto on production for a
-    # reason no amount of tuning fixes: prices here inflate, so the level the
-    # model learned on the training window is not the level of the holdout
-    # window. Measured on 79,409 real ads, raw validation coverage was 74.1%
-    # against 64.4% on the holdout — the same model, the same fit, eight days
-    # apart, and the gap is the market moving underneath it.
-    #
-    # Predicting log(price) - log(peer_median) removes it. Both sides inflate
-    # together, so the ratio is stationary where the level is not, and what is
-    # left for the model to learn is the thing a cohort median structurally
-    # cannot see: how much *this* car's mileage, condition, city, seller type
-    # and photo count move it away from its own cohort. That is also exactly
-    # the shape the product wants — a correction on top of the statistical
-    # baseline rather than a rival to it, which is what keeps the peer median
-    # the anchor on every screen.
-    #
-    # Offline evaluation uses only earlier rows for validation and holdout
-    # anchors. This may expose market drift; allowing the target price into its
-    # own peer median would hide that drift and leak the answer.
-    fit_table = _median_table(fit_rows)
-    valid_table = fit_table
-    hold_table = _median_table(train)
+    def _offsets(part):
+        return np.array([math.log(bands[r["code"]][1]) for r in part], dtype=np.float64)
 
-    def _with_offsets(rows, table):
-        kept, offsets = [], []
-        for r in rows:
-            med = _median_for(table, r)
-            if med and med > 0 and r["current_price"]:
-                kept.append(r)
-                offsets.append(math.log(med))
-        return kept, np.array(offsets, dtype=np.float64)
+    fit_offset, valid_offset, hold_offset = map(_offsets, (fit_rows, valid_rows, holdout))
 
-    fit_rows, fit_offset = _with_offsets(fit_rows, fit_table)
-    valid_rows, valid_offset = _with_offsets(valid_rows, valid_table)
-    holdout, hold_offset = _with_offsets(holdout, hold_table)
-    if (len(fit_rows) < MIN_TRAIN_ROWS or len(valid_rows) < MIN_HOLDOUT_ROWS
-            or len(holdout) < MIN_HOLDOUT_ROWS):
-        return _refusal("price", "insufficient_rows_with_peers",
-                        fit_rows=len(fit_rows), validation_rows=len(valid_rows),
-                        holdout_rows=len(holdout))
-
-    spec = features.fit_spec(fit_rows)
+    spec = features.fit_spec(fit_rows, columns=PRICE_COLUMNS)
     x_fit, _ = features.build(fit_rows, spec)
     x_valid, _ = features.build(valid_rows, spec)
     x_hold, _ = features.build(holdout, spec)
@@ -430,65 +426,45 @@ def train_price() -> dict:
         preds[alpha] = np.exp(widened + hold_offset)
 
     p10, p50, p90 = (list(preds[a]) for a in QUANTILES)
-    # Historical evaluation must not let a holdout car set its own baseline.
-    # Live scoring can use contemporary peers, but an offline holdout cannot
-    # include its own asking price in the answer being evaluated.
-    baseline = [_median_for(hold_table, r) for r in holdout]
-    # Only rows the baseline could answer at all — comparing a model that always
-    # answers against one that sometimes cannot would flatter whichever side we
-    # let skip its hard cases. Both error figures are measured on this same
-    # subset: an earlier version reported the model's MAPE over the comparable
-    # rows and its median APE over the whole holdout, which made the median look
-    # larger than the mean and was simply two populations in one table.
-    comparable = [(a, m, b) for a, m, b in zip(actual, p50, baseline, strict=True)
-                  if b is not None]
-    model_mape = mape_b = model_medape = None
-    if len(comparable) >= MIN_HOLDOUT_ROWS:
-        truth = [a for a, _, _ in comparable]
-        model_mape = metrics.mape(truth, [m for _, m, _ in comparable])
-        model_medape = metrics.median_ape(truth, [m for _, m, _ in comparable])
-        mape_b = metrics.mape(truth, [b for _, _, b in comparable])
+    # The peer median on the day each car was posted: what the site would have
+    # shown without a model. Never includes the car's own price.
+    baseline = [bands[r["code"]][1] for r in holdout]
+    model_mape = metrics.mape(actual, p50)
+    model_medape = metrics.median_ape(actual, p50)
+    mape_b = metrics.mape(actual, baseline)
 
     log_actual = [math.log(a) for a in actual]
     coverage = metrics.interval_coverage(actual, p10, p90)
 
     # --- The comparison that decides promotion ---------------------------
     #
-    # Scored on the rows where the cohort can produce a band at all, so neither
-    # side is credited for the other's refusals.
-    cohort_q = _cohort_quantile_baseline(holdout, reference_rows=train)
-    q_rows = [i for i in range(len(holdout))
-              if all(cohort_q[a][i] for a in QUANTILES)]
+    # Against the peers' own p10/median/p90, on the same rows.
     pinball_model = {
         a: metrics.pinball_loss(log_actual, [math.log(max(v, 1)) for v in preds[a]], a) or 0.0
         for a in QUANTILES
     }
-    pinball_cohort: dict = {}
-    mean_pinball_cohort = None
-    if len(q_rows) >= MIN_HOLDOUT_ROWS:
-        truth_q = [log_actual[i] for i in q_rows]
-        pinball_model = {
-            a: metrics.pinball_loss(
-                truth_q, [math.log(max(preds[a][i], 1)) for i in q_rows], a) or 0.0
-            for a in QUANTILES
-        }
-        pinball_cohort = {
-            a: metrics.pinball_loss(
-                truth_q, [math.log(max(cohort_q[a][i], 1)) for i in q_rows], a) or 0.0
-            for a in QUANTILES
-        }
-        mean_pinball_cohort = sum(pinball_cohort.values()) / len(QUANTILES)
+    pinball_cohort = {
+        a: metrics.pinball_loss(
+            log_actual, [math.log(bands[r["code"]][k]) for r in holdout], a) or 0.0
+        for k, a in enumerate(QUANTILES)
+    }
+    mean_pinball_cohort = sum(pinball_cohort.values()) / len(QUANTILES)
     mean_pinball = sum(pinball_model.values()) / len(QUANTILES)
     measured = {
         "holdout_rows": len(holdout),
         "train_rows": len(train),
         "fit_rows": len(fit_rows),
         "validation_rows": len(valid_rows),
-        "comparable_rows": len(comparable),
+        # Every holdout row has live peers now; kept because the model card reads it.
+        "comparable_rows": len(holdout),
+        # Placeholders, dollar amounts and dropped zeros left out of the fit and
+        # the exam. 42 of them once supplied 71% of the published mean error.
+        "implausible_rows": implausible_rows,
         "best_iterations": rounds,
         "mape": round(model_mape, 3) if model_mape is not None else None,
         "median_ape": round(model_medape, 3) if model_medape is not None else None,
         "baseline_mape": round(mape_b, 3) if mape_b is not None else None,
+        "baseline_median_ape": round(metrics.median_ape(actual, baseline), 3),
         # How much the conformal step had to widen the band, in log space. A
         # large number here is the finding, not a failure: it is the model
         # saying how much of its own error the fitted quantiles did not know
@@ -513,9 +489,7 @@ def train_price() -> dict:
         # is the number that says which.
         "pinball_cohort": {str(a): round(pinball_cohort[a], 5) for a in QUANTILES},
         "pinball_mean": round(mean_pinball, 5),
-        "pinball_cohort_mean": round(mean_pinball_cohort, 5)
-        if mean_pinball_cohort is not None else None,
-        "quantile_rows": len(q_rows),
+        "pinball_cohort_mean": round(mean_pinball_cohort, 5),
         "feature_importance": _importance(boosters["0.5"], spec),
     }
 
@@ -525,13 +499,8 @@ def train_price() -> dict:
     # that mean the same thing. Falls back to the stored-score comparison when
     # the incumbent cannot be re-run. A missing artifact is no serving model;
     # incumbent_context then keeps the baseline gate but drops the lost rival.
-    # Same denominator the challenger used. Below MIN_HOLDOUT_ROWS the
-    # challenger is scored on the full holdout; scoring the incumbent on the
-    # thin q_rows subset (or on nothing, which pinball turns into 0.0) would
-    # compare two different exams and can invent a perfect incumbent.
-    exam_rows = q_rows if len(q_rows) >= MIN_HOLDOUT_ROWS else list(range(len(holdout)))
     incumbent_pinball, incumbent_record = _rescore_price_incumbent(
-        holdout, hold_offset, exam_rows, log_actual, spec)
+        holdout, hold_offset, list(range(len(holdout))), log_actual, spec)
     if incumbent_pinball is not None:
         measured["incumbent_rescored"] = {
             "version": incumbent_record.version,
@@ -552,10 +521,10 @@ def train_price() -> dict:
         # back would publish a price of about 1 toman.
         payload={"boosters": boosters, "spec": spec.to_json(),
                  "conformal_delta": float(delta),
-                 "target": "log_ratio_to_peer_median"},
+                 "target": PRICE_TARGET},
         metrics=measured, feature_spec=spec.to_json(),
         training_rows=len(train), trained_through=train[-1]["publish_at"],
-        notes=("p10/p50/p90 on log(price) - log(peer_median); the served price is "
+        notes=("p10/p50/p90 on log(price) - log(live peer median); the served price is "
                "the peer median times the learned adjustment."),
     )
     # What this model is judged on, and why it changed.
@@ -670,39 +639,6 @@ def _rescore_price_incumbent(holdout, hold_offset, q_rows, log_actual, spec):
                        record.version, exc)
         return None, None
     return sum(losses.values()) / len(QUANTILES), record
-
-
-def _cohort_quantile_baseline(rows: list[dict], quantiles=QUANTILES,
-                              *, reference_rows: list[dict] | None = None) -> dict:
-    """The interval the statistical layer can already draw, per holdout row.
-
-    The empirical p10/p50/p90 of a car's own cohort, with the same backoff the
-    median uses. This is the thing the price model has to beat — and until it
-    existed the model was gated against a *point* estimator on a *point* metric,
-    which is a category error: it was being judged on the one thing it was not
-    built to do while the thing it was built to do had no comparator at all.
-
-    ``peer_distribution`` already draws exactly this band on the listing page,
-    so it is not a straw man invented for the gate — it is the incumbent.
-    """
-    buckets: dict[tuple, list[int]] = defaultdict(list)
-    for r in reference_rows if reference_rows is not None else rows:
-        if not r["current_price"] or not r["model_id"]:
-            continue
-        for key in ((r["model_id"], r["variant_id"], r["year_jalali"]),
-                    (r["model_id"], r["year_jalali"]), (r["model_id"],)):
-            buckets[key].append(r["current_price"])
-
-    def at(row: dict, p: float) -> float | None:
-        for key in ((row["model_id"], row["variant_id"], row["year_jalali"]),
-                    (row["model_id"], row["year_jalali"]), (row["model_id"],)):
-            values = buckets.get(key)
-            if values and len(values) >= MIN_COHORT_FOR_QUANTILES:
-                ordered = sorted(values)
-                return float(ordered[max(0, math.ceil(p * len(ordered)) - 1)])
-        return None
-
-    return {a: [at(r, a) for r in rows] for a in quantiles}
 
 
 def _conformal_delta(y_true, lower, upper, *, alpha: float = 0.2) -> float:

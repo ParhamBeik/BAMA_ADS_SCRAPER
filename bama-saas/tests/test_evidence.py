@@ -231,8 +231,8 @@ def test_zero_km_is_a_mileage_group_not_a_body_condition(evidence):
     assert zero["facets"]["conditions"] == []
 
 
-def test_holdout_deduplicates_repost_and_uses_prior_baseline():
-    from apps.ml.train import _cohort_quantile_baseline, _median_for, _median_table, time_split
+def test_holdout_deduplicates_repost():
+    from apps.ml.train import time_split
 
     now = timezone.now()
     rows = [
@@ -245,9 +245,6 @@ def test_holdout_deduplicates_repost_and_uses_prior_baseline():
     train, holdout = time_split(rows)
     assert "9" not in {r["code"] for r in holdout}
     assert max(r["publish_at"] for r in train) < min(r["publish_at"] for r in holdout)
-    query = [{**rows[8], "current_price": 100_000}]
-    assert _median_for(_median_table(train), query[0]) < 200
-    assert _cohort_quantile_baseline(query, reference_rows=train)[0.5][0] < 200
 
     within = [
         {"publish_at": now + timedelta(days=i), "code": str(i),
