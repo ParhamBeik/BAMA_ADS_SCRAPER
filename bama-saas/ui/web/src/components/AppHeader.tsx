@@ -262,7 +262,9 @@ export function AuthHeader({
   return (
     <div className="absolute inset-x-0 top-0 z-30 flex justify-end gap-2 p-4">
       <ThemeToggle alwaysShow />
-      <Button asChild variant="ghost" size="sm">
+      {/* On a phone the brand above the form is this link, and there is no room
+          beside it for a second one. */}
+      <Button asChild variant="ghost" size="sm" className="hidden lg:inline-flex">
         <NavLink to="/">خانه</NavLink>
       </Button>
       <Button asChild variant="outline" size="sm">
