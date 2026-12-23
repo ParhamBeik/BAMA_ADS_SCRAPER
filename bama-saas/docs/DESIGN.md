@@ -88,6 +88,8 @@ above measures at least 4.5:1 on `bg` and `panel`; `npm run check:contrast` must
   The ruler stretches to reach this car, up to one more width of the range on that side. Past that the
   needle stops at the edge and the line under the tape says the car is off the ruler. The needle's label
   takes the place of the middle half's label, so the line under the tape says the middle half in words.
+- One unit word is enough for a range when both ends share it («۱٫۴۷ تا ۱٫۶۳ میلیارد»). Across a billion each
+  end says its own («۸۵۰ میلیون تا ۱٫۷۲ میلیارد»), and the ruler counts in billions («۰٫۸»).
   The front page has no needle, because no car is chosen there. A model mixes trims and years, so its
   tape shows one like-for-like group: a trustworthy range first, then used cars, then the most ads.
 - **Price strip.** The small version, on every car card: the middle half as a bar, the usual price as
