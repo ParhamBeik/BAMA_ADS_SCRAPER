@@ -23,6 +23,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Eye, EyeOff } from "lucide-react";
 import { api } from "../api";
+import { useAuth } from "../auth";
+import { useAskAccount } from "../intent";
 import type { Paginated } from "../api";
 import { Button } from "./ui/button";
 
@@ -85,7 +87,9 @@ async function fetchAllWatchlists(signal?: AbortSignal): Promise<WatchlistEntry[
 }
 
 export function useWatchlist() {
+  const { user } = useAuth();
   return useQuery({
+    enabled: Boolean(user),
     queryKey: ["watchlists"],
     queryFn: ({ signal }) => fetchAllWatchlists(signal),
   });
@@ -93,6 +97,8 @@ export function useWatchlist() {
 
 export function FollowButton({ scope }: { scope: Scope }) {
   const client = useQueryClient();
+  const { user } = useAuth();
+  const askAccount = useAskAccount();
   const watchlist = useWatchlist();
   const key = scopeKey(scope);
   const existing = watchlist.data?.find((w) => w.scope_key === key);
@@ -133,7 +139,11 @@ export function FollowButton({ scope }: { scope: Scope }) {
       variant={on ? "secondary" : "outline"}
       size="sm"
       disabled={busy || watchlist.isLoading}
-      onClick={() => (existing ? unfollow.mutate(existing.id) : follow.mutate())}
+      onClick={() => {
+        if (!user) askAccount("برای دنبال کردن این خودرو حساب لازم است. بعد از ورود به همین‌جا برمی‌گردید.");
+        else if (existing) unfollow.mutate(existing.id);
+        else follow.mutate();
+      }}
       aria-pressed={on}
     >
       {on ? <EyeOff className="size-4" /> : <Eye className="size-4" />}

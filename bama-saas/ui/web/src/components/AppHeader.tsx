@@ -21,6 +21,7 @@ import { useAuth } from "@/auth";
 import { useTheme, type ThemeChoice } from "@/theme";
 import { BrandMark } from "@/ui";
 import { useUnreadAlerts } from "@/alerts";
+import { useAskAccount } from "@/intent";
 import { CommandJump } from "@/components/CommandJump";
 import { Button } from "@/components/ui/button";
 import {
@@ -92,7 +93,10 @@ function AccountMenu() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const { choice, setChoice } = useTheme();
-  if (!user) return null;
+  const askAccount = useAskAccount();
+  if (!user) {
+    return <Button variant="outline" size="sm" onClick={() => askAccount()}>ورود</Button>;
+  }
 
   return (
     <DropdownMenu>
@@ -244,31 +248,27 @@ export function MobileNav() {
  *
  * Deliberately not the header bar above: the auth layout already carries the
  * brand twice and fills the viewport, so a third lockup in a full-width strip
- * would both repeat itself and push the form off the screen. This is the two
- * controls that were genuinely missing — the theme, which a signed-out visitor
- * could not reach at all, and the way across to the other auth route.
- *
- * The API is gated end to end, so there is nothing else to navigate to yet.
+ * would both repeat itself and push the form off the screen. This is the
+ * controls that were genuinely missing: the theme, the way back to the open
+ * pages, and the way across to the other auth route.
  */
 export function AuthHeader({
   to,
   label,
-  extraTo,
-  extraLabel,
 }: {
   to: string;
   label: string;
-  extraTo?: string;
-  extraLabel?: string;
 }) {
   return (
-    <div className="absolute inset-x-0 top-0 z-30 flex justify-end gap-2 p-4">
+    // Only as wide as its buttons: a full-width strip would cover the brand
+    // link beneath it on a phone and swallow the tap.
+    <div className="absolute end-0 top-0 z-30 flex gap-1 p-3 lg:gap-2 lg:p-4">
       <ThemeToggle alwaysShow />
-      {extraTo && extraLabel && (
-        <Button asChild variant="ghost" size="sm">
-          <NavLink to={extraTo}>{extraLabel}</NavLink>
-        </Button>
-      )}
+      {/* On a phone the brand above the form is this link, and there is no room
+          beside it for a second one. */}
+      <Button asChild variant="ghost" size="sm" className="hidden lg:inline-flex">
+        <NavLink to="/">خانه</NavLink>
+      </Button>
       <Button asChild variant="outline" size="sm">
         <NavLink to={to}>{label}</NavLink>
       </Button>

@@ -223,3 +223,40 @@ export function carName(brand: string, model: string, trim?: string | null): str
   const extra = (trim ?? "").split(/\s+/).filter((w) => w && !said.has(w)).join(" ");
   return [brand, model, extra].filter(Boolean).join(" ");
 }
+
+/* --- Persian digits, for the pages that follow docs/DESIGN.md -------------
+   Everything above prints Latin digits; pages move over one at a time. */
+
+/** A name or a year with Persian digits. A Latin trim (TU5) keeps its own, with
+ *  a right-to-left mark so the comma after it stays put. */
+export function faName(value: string | number | null | undefined): string {
+  return String(value ?? "").split(" ").map((word) =>
+    /[A-Za-z]/.test(word) ? `${word}\u200f`
+      : word.replace(/(\d)\.(?=\d)/g, "$1٫").replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[Number(d)]),
+  ).join(" ");
+}
+
+/** A grouped count: «۵۴٬۰۰۰». */
+export function faCount(value: number | null | undefined): string {
+  return value == null ? "—" : faName(Math.round(value).toLocaleString("en-US")).replace(/,/g, "٬");
+}
+
+/** The figure alone, in billions or millions, for a scale that names its unit once. */
+export function faAmount(value: number): string {
+  return value >= 1e9 ? faName(Number((value / 1e9).toFixed(2))) : faCount(value / 1e6);
+}
+
+/** «۲٫۶۴ میلیارد» or «۸۵۰ میلیون». */
+export function faMoney(value: number): string {
+  return `${faAmount(value)} ${value >= 1e9 ? "میلیارد" : "میلیون"}`;
+}
+
+/** The size of a gap, never its sign: the words beside it say which way. */
+export function faPct(value: number): string {
+  return `${faCount(Math.abs(value))}٪`;
+}
+
+/** Brand and model as one name; some model names already start with the brand. */
+export function fullName(brand: string, model: string): string {
+  return faName(model.startsWith(brand) ? model : `${brand} ${model}`);
+}

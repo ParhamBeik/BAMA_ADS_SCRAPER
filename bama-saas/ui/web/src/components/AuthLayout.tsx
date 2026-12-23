@@ -13,6 +13,7 @@
  */
 import { type ReactNode } from "react";
 import { Eye, EyeOff } from "lucide-react";
+import { Link } from "react-router-dom";
 import { BrandMark } from "@/ui";
 
 export const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -103,10 +104,10 @@ export function AuthLayout({
 
       <section className="auth-card" aria-labelledby="auth-title">
         <div className="auth-card-inner">
-          <div className="auth-brand auth-brand-compact">
+          <Link to="/" className="auth-brand auth-brand-compact">
             <BrandMark size={24} />
             <span>بازار خودرو باما</span>
-          </div>
+          </Link>
           <div className="auth-card-header">
             <p className="auth-eyebrow">{eyebrow}</p>
             <h2 id="auth-title">{heading}</h2>

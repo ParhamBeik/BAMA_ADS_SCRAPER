@@ -9,6 +9,7 @@
  * resolves.
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "./api";
 
 export interface AuthUser {
@@ -39,6 +40,7 @@ const AuthContext = createContext<AuthState | null>(null);
 
 
 export function AuthProvider({ children }: { children: ReactNode }) {
+  const client = useQueryClient();
   const [user, setUser] = useState<AuthUser | null>(null);
   const [loading, setLoading] = useState(true);
   const [mlEnabled, setMlEnabled] = useState(false);
@@ -71,6 +73,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       const u = await api.post<AuthUser>("/api/auth/login/", { email, password });
       setUser(u);
+      // Same pages, fuller answers for a member. The old ones stay on screen
+      // until the new ones land, so the reader's place in a list holds.
+      void client.invalidateQueries();
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         throw new Error("ایمیل یا گذرواژه نادرست است.");
@@ -80,12 +85,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       throw new Error("ورود ناموفق بود.");
     }
-  }, []);
+  }, [client]);
 
   const register = useCallback(async (email: string, password: string) => {
     try {
       const u = await api.post<AuthUser>("/api/auth/register/", { email, password });
       setUser(u);
+      // Same pages, fuller answers for a member. The old ones stay on screen
+      // until the new ones land, so the reader's place in a list holds.
+      void client.invalidateQueries();
     } catch (err) {
       if (err instanceof ApiError && err.status === 400) {
         const body = err.body as { email?: string[]; password?: string[] } | undefined;
@@ -96,12 +104,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       throw new Error("ساخت حساب ناموفق بود.");
     }
-  }, []);
+  }, [client]);
 
   const logout = useCallback(async () => {
     await api.post("/api/auth/logout/").catch(() => {});
     setUser(null);
-  }, []);
+    // The shell stays up for a visitor, so one person's saved cars must not
+    // wait in memory for the next one on this device.
+    client.clear();
+  }, [client]);
 
   const value = useMemo(
     () => ({ user, loading, mlEnabled, resetEnabled, login, register, logout }),

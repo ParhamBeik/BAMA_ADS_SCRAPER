@@ -10,14 +10,11 @@ Without this a bare ``pytest`` dies on ``ImproperlyConfigured: SECRET_KEY must b
 set when DJANGO_DEBUG is off`` — accurate, and completely unhelpful when what you
 typed was "run the tests".
 
-``setdefault``, not assignment: CI sets both explicitly, and the hardened job
-passes an empty ``API_PUBLIC_READS`` on purpose to run the suite against the
-production permission profile. Overwriting would silently defeat that job.
+``setdefault``, not assignment: a value CI sets explicitly must win.
 """
 
 import os
 
 os.environ.setdefault("DJANGO_DEBUG", "1")
-os.environ.setdefault("API_PUBLIC_READS", "1")
 # The ML suite exercises the learned layer; production keeps it paused.
 os.environ.setdefault("ML_ENABLED", "1")

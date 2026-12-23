@@ -1,5 +1,9 @@
 """The read API: catalog, markets, the deal board, the index, research.
 
+Every view names its own permission. Cars, one car, prices and trends are open
+to signed-out visitors; an answer no public page asks for stays signed-in. The
+whole list is pinned in ``tests/test_public_access.py``.
+
 Every research answer ships inside ``envelope`` — as_of, coverage, methodology
 version. That is not decoration: these numbers come from a crawl that can be
 incomplete, and a survival curve computed across a coverage hole reads crawler
@@ -27,7 +31,7 @@ from django.utils import timezone
 from rest_framework import status, viewsets
 from rest_framework.decorators import api_view, permission_classes, throttle_classes
 from rest_framework.generics import ListAPIView
-from rest_framework.permissions import IsAdminUser
+from rest_framework.permissions import AllowAny, IsAdminUser, IsAuthenticated
 from rest_framework.response import Response
 
 from apps.common.parsing import normalize_model_year
@@ -102,6 +106,7 @@ OVERVIEW_CACHE_SECONDS = 1800
 
 
 class BrandViewSet(viewsets.ReadOnlyModelViewSet):
+    permission_classes = [AllowAny]
     # Pickers list only catalog rows some ad uses: an empty row is a leftover
     # of an old identity rule, and showing it offers a car nobody can find.
     queryset = Brand.objects.filter(ads__isnull=False).distinct()
@@ -124,6 +129,7 @@ def brand_rows() -> list:
 
 
 @api_view(["GET"])
+@permission_classes([AllowAny])
 def cities(request):
     """City choices counted over the same visible listings as the Explorer."""
     return Response(cached("catalog:cities", CATALOG_CACHE_SECONDS, city_rows))
@@ -139,6 +145,7 @@ def city_rows() -> list[dict]:
 
 
 class ModelVariantsView(ListAPIView):
+    permission_classes = [AllowAny]
     serializer_class = VariantSerializer
     pagination_class = None
 
@@ -154,6 +161,7 @@ MODEL_SEARCH_LIMIT = 60
 
 
 @api_view(["GET"])
+@permission_classes([AllowAny])
 def model_search(request):
     """Models across every brand, searchable, with how many listings each has.
 
@@ -244,6 +252,7 @@ def browse_models(brand: str = "") -> list[dict]:
 
 
 @api_view(["GET"])
+@permission_classes([AllowAny])
 def model_explore(request, model_pk: int):
     """Direct asking evidence; a rare group never becomes a made-up estimate."""
     get_object_or_404(Model, pk=model_pk)
@@ -290,6 +299,15 @@ def model_explore(request, model_pk: int):
     return Response(cached(key, EXPLORE_CACHE_SECONDS, produce))
 
 
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def model_tape(request, model_pk: int):
+    """The front page's price tape: one comparable group and its asking prices."""
+    get_object_or_404(Model, pk=model_pk)
+    return Response(cached(cache_key("tape", {"model": model_pk}), EXPLORE_CACHE_SECONDS,
+                           lambda: explorer.model_tape(model_pk)))
+
+
 # Everything `GET /api/ads/` actually reads: the filterset's own names, the two
 # DRF backends' parameters, and the one local flag. Derived from `AdFilter`
 # rather than restated, so a filter added there is accepted here without a
@@ -325,6 +343,7 @@ class AdViewSet(viewsets.ReadOnlyModelViewSet):
     delisted must still open, and it renders its own inactive notice.
     """
 
+    permission_classes = [AllowAny]
     serializer_class = AdSerializer
     lookup_field = "code"
     filterset_class = AdFilter
@@ -388,6 +407,7 @@ def _archived_response(photo):
 
 
 @api_view(["GET"])
+@permission_classes([AllowAny])
 @throttle_classes([])
 def listing_image(request, code: str, index: int | None = None):
     """One listing photo, cached in Redis and served from our own origin.
@@ -445,10 +465,9 @@ def listing_image(request, code: str, index: int | None = None):
     # paths cannot change without the ad's stored URL changing too — which makes
     # this genuinely immutable rather than optimistically so.
     #
-    # `private`, not `public`: this endpoint requires a login, and `public`
-    # invites any proxy or CDN placed in front of it to keep a copy and hand
-    # that copy to whoever asks — the same shape as the response cache that made
-    # the analytics readable without an account. Browsers still cache it.
+    # `private`, not `public`: photos are open to visitors now, but `public`
+    # invites any proxy or CDN placed in front to keep its own copies, which
+    # would outlive an ad we stop showing. Browsers still cache it.
     response["Cache-Control"] = f"private, max-age={settings.IMAGE_CACHE_SECONDS}, immutable"
     response["Content-Security-Policy"] = "default-src 'none'"
     response["ETag"] = f'"{hashlib.sha256(body).hexdigest()[:32]}"'
@@ -498,6 +517,7 @@ def _market_summary() -> list[dict]:
 
 
 @api_view(["GET"])
+@permission_classes([IsAuthenticated])
 def markets(request):
     """Per-model market summary (publish-complete, priced), top-N by ad count."""
     try:
@@ -511,6 +531,7 @@ def markets(request):
 
 
 @api_view(["GET"])
+@permission_classes([AllowAny])
 def ad_price_history(request, code: str):
     """One ad's change-only price series."""
     ad = get_object_or_404(verified(Ad.objects.all()), code=code)
@@ -769,6 +790,7 @@ DEAL_LISTING_FILTERS = ("transmission", "fuel", "color", "body_type", "condition
 
 
 @api_view(["GET"])
+@permission_classes([AllowAny])
 def deal_scores(request):
     """The board: three bands, freshest first, paginated.
 
@@ -895,29 +917,36 @@ def deal_scores(request):
         if hi is not None:
             qs = qs.filter(components__peer_count__lt=hi)
 
+    # The unfiltered board is the same for every reader and took 4.5 s under
+    # load (audit 2026-10-29): it filters JSON fields over every scored car.
+    shared_board = set(params) <= {"band", "limit", "offset"}
+
     def produce():
+        page = list(qs[offset:offset + limit])
+        # Half a second for a page of cars, so only the cached board carries it.
+        usual = explorer.usual_prices([o.ad for o in page]) if shared_board else {}
         return {
             "count": qs.count(), "limit": limit, "offset": offset, "band": band,
             # The thresholds the page is standing on, so the screen can state
             # them rather than describing a filter it does not know the value of.
             "window": window,
-            "results": [_deal_score_row(o, now=now) for o in qs[offset:offset + limit]],
+            "results": [{**_deal_score_row(o, now=now), "usual": usual.get(o.ad_id)}
+                        for o in page],
             "as_of": now,
         }
 
-    # The unfiltered board is the same for every reader and took 4.5 s under
-    # load (audit 2026-10-29): it filters JSON fields over every scored car.
-    if set(params) <= {"band", "limit", "offset"}:
+    if shared_board:
         # Keyed on the window too: a rebuild recomputes it, so a fresh board
         # never waits out the old one's TTL.
         key = cache_key("deals:board", {"band": band, "limit": limit, "offset": offset,
                                         "window": sorted(window.items())})
         payload, cov = cached_answer(key, DEAL_BOARD_CACHE_SECONDS, produce)
-        return envelope(payload, coverage=cov)
-    return envelope(produce())
+        return envelope(request, payload, coverage=cov)
+    return envelope(request, produce())
 
 
 @api_view(["GET"])
+@permission_classes([AllowAny])
 def deal_score_detail(request, code: str):
     # Same queryset as the board, so the detail card can never disagree with the
     # row the reader clicked.
@@ -987,6 +1016,7 @@ def _market_index_payload(scope: str, scope_id: str | None, requested_days: int)
 
 
 @api_view(["GET"])
+@permission_classes([AllowAny])
 def market_index(request):
     """Composition-controlled price index (base 100).
 
@@ -1015,7 +1045,7 @@ def market_index(request):
         key, OVERVIEW_CACHE_SECONDS,
         lambda: _market_index_payload(scope, scope_id, requested_days),
     )
-    return envelope(payload, coverage=coverage)
+    return envelope(request, payload, coverage=coverage)
 
 
 # ---------------------------------------------------------------------------
@@ -1051,6 +1081,7 @@ def _leaderboard_limit(params, default: int = 8) -> int:
 
 
 @api_view(["GET"])
+@permission_classes([IsAuthenticated])
 def movers_view(request):
     """Brands or models ranked by how far their price index moved.
 
@@ -1065,10 +1096,11 @@ def movers_view(request):
     limit = _leaderboard_limit(request.query_params)
     days = _window_days(request.query_params)
     payload, coverage = cached_answer(*_pulse(pulse.movers(scope, days, limit)))
-    return envelope(payload, coverage=coverage)
+    return envelope(request, payload, coverage=coverage)
 
 
 @api_view(["GET"])
+@permission_classes([IsAuthenticated])
 def turnover_view(request):
     """Which models' listings leave the feed fastest, as a completed-window rate.
 
@@ -1077,19 +1109,21 @@ def turnover_view(request):
     limit = _leaderboard_limit(request.query_params)
     days = _window_days(request.query_params)
     payload, coverage = cached_answer(*_pulse(pulse.turnover(days, limit)))
-    return envelope(payload, coverage=coverage)
+    return envelope(request, payload, coverage=coverage)
 
 
 @api_view(["GET"])
+@permission_classes([IsAuthenticated])
 def arrivals_view(request):
     """Which models are taking on the most new listings — the supply half."""
     limit = _leaderboard_limit(request.query_params)
     days = _window_days(request.query_params)
     payload, coverage = cached_answer(*_pulse(pulse.arrivals(days, limit)))
-    return envelope(payload, coverage=coverage)
+    return envelope(request, payload, coverage=coverage)
 
 
 @api_view(["GET"])
+@permission_classes([IsAuthenticated])
 def distribution_view(request):
     """Asking-price shape for any scope, market-wide down to one model year.
 
@@ -1119,10 +1153,11 @@ def distribution_view(request):
         cache_key("distribution", scope), MARKETS_CACHE_SECONDS,
         lambda: research.price_distribution(**scope),
     )
-    return envelope(payload, coverage=coverage)
+    return envelope(request, payload, coverage=coverage)
 
 
 @api_view(["GET"])
+@permission_classes([AllowAny])
 def market_read_view(request):
     """Buy or wait, as one position with the evidence attached.
 
@@ -1132,7 +1167,7 @@ def market_read_view(request):
     """
     days = _window_days(request.query_params)
     payload, coverage = cached_answer(*_pulse(pulse.market_read(days)))
-    return envelope(payload, coverage=coverage)
+    return envelope(request, payload, coverage=coverage)
 
 
 # A budget is user-typed and unbounded, so it is snapped to a coarse grid before
@@ -1152,6 +1187,7 @@ def _affordable_limit(params) -> int:
 
 
 @api_view(["GET"])
+@permission_classes([AllowAny])
 def affordable_view(request):
     """What a given budget actually buys, grouped by cohort.
 
@@ -1191,7 +1227,7 @@ def affordable_view(request):
         key, MARKETS_CACHE_SECONDS,
         lambda: research.affordable(snapped, **scope),
     )
-    return envelope(payload, coverage=coverage)
+    return envelope(request, payload, coverage=coverage)
 
 
 def _movement(model_id: int, variant_id: int | None, year: int | None, days: int) -> dict:
@@ -1261,6 +1297,7 @@ def movement_payload(model_id: int, variant_id: int | None, year: int | None,
 
 
 @api_view(["GET"])
+@permission_classes([AllowAny])
 def movement_view(request):
     """A price index for a scope finer than the three that get persisted.
 
@@ -1290,10 +1327,11 @@ def movement_view(request):
                                "year": year, "days": days}), MARKETS_CACHE_SECONDS,
         lambda: _movement(model_id, variant_id, year, days),
     )
-    return envelope(payload, coverage=coverage)
+    return envelope(request, payload, coverage=coverage)
 
 
 @api_view(["GET"])
+@permission_classes([AllowAny])
 def liquidity_view(request, model_id: int):
     """Time-to-delist for a cohort (Kaplan-Meier; still-live listings censored).
 
@@ -1316,10 +1354,11 @@ def liquidity_view(request, model_id: int):
         key, OVERVIEW_CACHE_SECONDS,
         lambda: research.survival(model_id=model_id, variant_id=variant, year_jalali=year),
     )
-    return envelope(payload, coverage=coverage)
+    return envelope(request, payload, coverage=coverage)
 
 
 @api_view(["GET"])
+@permission_classes([AllowAny])
 def fair_price_view(request, code: str):
     """Explainable fair-price estimate for one listing, with components.
 
@@ -1335,10 +1374,11 @@ def fair_price_view(request, code: str):
     if result.get("reason") == "unknown_or_unverified_ad":
         return Response({"detail": "No Ad matches the given query."},
                         status=status.HTTP_404_NOT_FOUND)
-    return envelope(result)
+    return envelope(request, result)
 
 
 @api_view(["GET"])
+@permission_classes([AllowAny])
 def depreciation_view(request, model_id: int):
     """Median asking price by model year, and retention against the newest.
 
@@ -1353,7 +1393,7 @@ def depreciation_view(request, model_id: int):
         key, OVERVIEW_CACHE_SECONDS,
         lambda: research.depreciation_curve(model_id, variant_id=variant),
     )
-    return envelope(payload, coverage=coverage)
+    return envelope(request, payload, coverage=coverage)
 
 
 def _overview_payload() -> dict:
@@ -1373,10 +1413,11 @@ def _overview_payload() -> dict:
 
 
 @api_view(["GET"])
+@permission_classes([AllowAny])
 def overview_view(request):
     """Market summary: size, freshness and how much is verifiable."""
     payload, coverage = cached_answer("overview", OVERVIEW_CACHE_SECONDS, _overview_payload)
-    return envelope(payload, coverage=coverage)
+    return envelope(request, payload, coverage=coverage)
 
 
 # ---------------------------------------------------------------------------

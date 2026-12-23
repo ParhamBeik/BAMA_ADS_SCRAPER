@@ -18,11 +18,12 @@ flowchart TD
   SHELL -->|Provenance| METH["/methodology"]
 ```
 
-### After (3-block Home, 3-tab /cars, unified Valuation, 3-tab /control)
+### After (4-block Home, 3-tab /cars, unified Valuation, 3-tab /control)
 ```mermaid
 flowchart TD
-  OUT([Signed out]) --> LOGIN["/login"] <--> SIGNUP["/signup"]
-  LOGIN --> HOME["/ Home (3 blocks: Search, BestBuys, Market Price Index)"]
+  OUT([Signed out]) --> HOME & PRICE & CARS & DET
+  OUT -->|Save, follow, or open Mine| LOGIN["/login"] <--> SIGNUP["/signup"]
+  LOGIN -->|Back to the same place| HOME["/ Home (4 blocks: Price tape, Cars below usual, Trends, Account)"]
   HOME -->|Model search / Budget| PRICE["/price (URL-persisted ModelBrowser, flat Insights, filter-preserving Compare)"]
   HOME -->|All Deals| CARS["/cars (3 tabs: All Ads, Top Deals, All Deals)"]
   HOME -->|Deal card| DET["/listing/:code (1 unified Valuation Card + collapsible ML, smart back link)"]
@@ -53,9 +54,10 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-  H["/ Home"] -->|ModelCombobox| P["/price?model=id"]
+  H["/ Home"] -->|ModelCombobox or chip| HM["/?model=id: answer and tape"]
+  HM -->|Other years and trims| P["/price?model=id"]
   H -->|With my budget| PB["/price?mode=budget"]
-  H -->|BestBuys card| D["/listing/:code"]
+  H -->|Picture card| D["/listing/:code"]
   H -->|All deals| CD["/cars?deals=1"]
   P -->|Brand/Sort persisted in URL| P
   P -->|Compare model| P
@@ -82,7 +84,7 @@ flowchart TD
 
 | Edge ID | From Node | User Action | Expected Target/State | Live Check | Bug / Note |
 |---|---|---|---|---|---|
-| H1 | `/` | View Home | 3 blocks only (Search, BestBuys, Price Index) | ⚪ | `MoversPanel` and `FlowAndBrands` removed |
+| H1 | `/` | View Home | 4 blocks (Price tape, Cars below usual, Trends, Account) | ⚪ | `MoversPanel` and `FlowAndBrands` removed |
 | N1 | `AppHeader` | Click Brand logo | `/` | ⚪ | Wrapped in `<Link to="/">` |
 | N2 | Signed-out mobile | Tap `ThemeToggle` | Theme toggles | ⚪ | Removed `hidden sm:flex` trap |
 | N3 | `/methodology` (out) | Navigate to `/signup` | `/signup` link present | ⚪ | |

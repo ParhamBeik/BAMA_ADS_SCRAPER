@@ -10,7 +10,6 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 import pytest
-from django.conf import settings
 from django.core.cache import cache
 from rest_framework.test import APIClient
 
@@ -54,18 +53,14 @@ def _reset_throttles():
 def api_client(db) -> APIClient:
     """DRF client for API tests.
 
-    In open profile (API_PUBLIC_READS=1), anonymous requests are permitted.
-    In hardened profile (API_PUBLIC_READS not set), authenticates as a regular user
-    so business-logic tests continue to exercise endpoints under closed defaults.
+    Signed in as an ordinary member, because every endpoint is closed unless its
+    view opens it. What a signed-out visitor gets is `anonymous_client`'s job.
     """
-    client = APIClient()
-    if not getattr(settings, "API_PUBLIC_READS", False):
-        from apps.accounts.models import User
+    from apps.accounts.models import User
 
-        user = User.objects.create_user(
-            email="api_client_fixture@example.com", password="StrongPass1!"
-        )
-        client.force_authenticate(user)
+    client = APIClient()
+    client.force_authenticate(User.objects.create_user(
+        email="api_client_fixture@example.com", password="StrongPass1!"))
     return client
 
 

@@ -12,8 +12,7 @@ from datetime import datetime, timedelta
 from unittest.mock import patch
 
 import pytest
-from django.conf import settings
-from django.core.cache import CacheKeyWarning
+from django.core.cache import CacheKeyWarning, cache
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.urls import resolve
@@ -1274,48 +1273,48 @@ def _register(client, email, password="StrongPass1!"):
 
 
 @pytest.mark.django_db
-def test_signup_never_grants_staff(api_client):
+def test_signup_never_grants_staff(anonymous_client):
     """Public signup creates a regular user even on an empty table."""
-    assert _register(api_client, "owner@example.com").status_code == 201
+    assert _register(anonymous_client, "owner@example.com").status_code == 201
     owner = User.objects.get(email="owner@example.com")
     assert owner.is_staff is False and owner.is_superuser is False
 
-    api_client.post("/api/auth/logout/")
-    assert _register(api_client, "guest@example.com").status_code == 201
+    anonymous_client.post("/api/auth/logout/")
+    assert _register(anonymous_client, "guest@example.com").status_code == 201
     guest = User.objects.get(email="guest@example.com")
     assert guest.is_staff is False and guest.is_superuser is False
 
 
 @pytest.mark.django_db
-def test_signup_after_a_wipe_is_still_a_regular_user(api_client):
+def test_signup_after_a_wipe_is_still_a_regular_user(anonymous_client):
     """Wiping accounts is not a way back into staff. Use createsuperuser."""
     from django.core.management import call_command
 
-    _register(api_client, "owner@example.com")
+    _register(anonymous_client, "owner@example.com")
     call_command("wipe_users", yes=True)
 
-    assert _register(api_client, "owner@example.com").status_code == 201
+    assert _register(anonymous_client, "owner@example.com").status_code == 201
     owner = User.objects.get(email="owner@example.com")
     assert owner.is_staff is False and owner.is_superuser is False
 
 
 @pytest.mark.django_db
-def test_an_existing_staff_user_stays_staff_when_someone_else_signs_up(api_client):
+def test_an_existing_staff_user_stays_staff_when_someone_else_signs_up(anonymous_client):
     User.objects.create_user(
         email="owner@example.com", password="StrongPass1!",
         is_staff=True, is_superuser=True,
     )
-    assert _register(api_client, "guest@example.com").status_code == 201
+    assert _register(anonymous_client, "guest@example.com").status_code == 201
     assert User.objects.get(email="owner@example.com").is_staff is True
     guest = User.objects.get(email="guest@example.com")
     assert guest.is_staff is False and guest.is_superuser is False
 
 
 @pytest.mark.django_db
-def test_the_session_cookie_is_not_readable_by_script(api_client):
+def test_the_session_cookie_is_not_readable_by_script(anonymous_client):
     """The reason the SPA holds no token: an XSS bug cannot read this cookie."""
-    _register(api_client, "owner@example.com")
-    cookie = api_client.cookies["sessionid"]
+    _register(anonymous_client, "owner@example.com")
+    cookie = anonymous_client.cookies["sessionid"]
 
     assert cookie["httponly"] is True
     assert cookie["samesite"] == "Lax"
@@ -2388,24 +2387,6 @@ def test_the_market_read_is_a_refusal_not_an_error_when_thin(staff_client):
     assert body["reason"]
 
 
-@pytest.mark.django_db
-def test_public_reads_permission_boundary(anonymous_client, catalog):
-    """Anonymous access to public read endpoints respects API_PUBLIC_READS."""
-    endpoints = [
-        "/api/brands/",
-        f"/api/models/{catalog['model'].id}/variants/",
-        "/api/ads/",
-        "/api/markets/",
-        "/api/analytics/deal-scores/",
-        "/api/analytics/overview/",
-        "/api/analytics/movers/?scope=brand",
-    ]
-    expected = 200 if settings.API_PUBLIC_READS else 403
-    for url in endpoints:
-        resp = anonymous_client.get(url)
-        assert resp.status_code == expected, f"{url} returned {resp.status_code}, expected {expected}"
-
-
 # ---------------------------------------------------------------------------
 # Where a production error goes
 # ---------------------------------------------------------------------------
@@ -2504,6 +2485,59 @@ def test_a_cars_price_page_is_computed_once_per_filter_set(catalog, api_client, 
     for km in (1234, 1234):
         assert api_client.get(f"{url}?mileage_min={km}").status_code == 200
     assert len(calls) == 4
+
+
+@pytest.mark.django_db
+def test_the_tape_shows_one_like_for_like_group(catalog, anonymous_client):
+    url = f"/api/models/{catalog['model'].pk}/tape/"
+    # No ad states its body condition, so nothing is comparable yet.
+    assert anonymous_client.get(url).json()["reason"] == "insufficient_listings"
+
+    cache.clear()
+    Ad.objects.filter(model=catalog["model"]).update(body_status="بدون رنگ")
+    # A bigger group of new cars must not speak for the used ones, and a
+    # free-zone plate is a different good at a different price.
+    for i in range(9):
+        Ad.objects.create(
+            code=f"new{i}", brand=catalog["brand"], model=catalog["model"],
+            variant=catalog["variant"], title="مدل تست", year_jalali=1399, mileage=0,
+            current_price=2_000_000_000 + i, publish_at=_NOW, last_seen_at=_NOW,
+            first_seen_at=_NOW, body_status="بدون رنگ")
+    Ad.objects.filter(code="ad7").update(description="پلاک منطقه آزاد")
+    Ad.objects.create(
+        code="used9", brand=catalog["brand"], model=catalog["model"],
+        variant=catalog["variant"], title="مدل تست", year_jalali=1399, mileage=90_000,
+        current_price=1_100_000_000, publish_at=_NOW, last_seen_at=_NOW,
+        first_seen_at=_NOW, body_status="بدون رنگ")
+
+    body = anonymous_client.get(url).json()
+    assert (body["year"], body["condition"]) == (1399, "clean")
+    assert body["prices"] == [m * 1_000_000 for m in
+                              (1000, 1020, 1040, 1060, 1080, 1100, 1100, 1120)]
+    assert body["range"]["count"] == 8
+    assert body["range"]["confidence"] == "normal"
+    assert body["range"]["p25"] <= body["range"]["median"] <= body["range"]["p75"]
+    assert body["photo"] is None
+
+    # The photo is of a car in this group, never of the new one.
+    cache.clear()
+    Ad.objects.filter(code__in=["ad1", "new0"]).update(
+        primary_image_url=_SMALL, image_urls=list(_LARGE))
+    assert anonymous_client.get(url).json()["photo"] == {"code": "ad1", "url": "/api/img/ad1/0/"}
+
+
+@pytest.mark.django_db
+def test_the_shared_board_says_where_similar_ads_sit(catalog, api_client):
+    Ad.objects.filter(model=catalog["model"]).update(body_status="بدون رنگ")
+    Ad.objects.filter(code="ad0").update(publish_at=timezone.now())
+    DealScoreCache.objects.create(ad_id="ad0", score=6.5, discount_pct=6.5,
+                                  peer_median=1_070_000_000, components={"deal_status": "deal"})
+    row = api_client.get("/api/analytics/deal-scores/").json()["results"][0]
+    assert row["usual"]["confidence"] == "normal"
+    assert 1_000_000_000 < row["usual"]["p25"] < row["usual"]["p75"] < 1_140_000_000
+    # A filtered board is computed per request, so it skips the extra query.
+    row = api_client.get("/api/analytics/deal-scores/?year=1399").json()["results"][0]
+    assert row["usual"] is None
 
 
 @pytest.mark.django_db

@@ -100,8 +100,12 @@ the container (or Django admin), never by being first through the door.
 `manage.py wipe_users --yes` empties the table if you want to start again.
 
 `DJANGO_DEBUG` is unset by default and the default is the *hardened* profile —
-HTTPS redirect, HSTS, throttles, login required. A deployed process that forgets
-an env var must not fail open.
+HTTPS redirect, HSTS, throttles. A deployed process that forgets an env var must
+not fail open.
+
+Anyone may browse cars, one car, prices and trends without an account. Saving,
+alerts, account and staff endpoints need one. Every view declares its own
+permission, and `tests/test_public_access.py` holds the full open/closed list.
 
 ## The one command
 
