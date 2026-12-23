@@ -357,8 +357,12 @@ body {
   unicode-bidi: isolate;
 }
 
-a { color: var(--accent); text-decoration: none; }
-a:hover { text-decoration: underline; }
+/* In the base layer so a utility class can still win: outside it, a link styled
+   as a filled button got accent text on an accent background. */
+@layer base {
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+}
 
 /* --- layout --------------------------------------------------------------- */
 
