@@ -251,6 +251,12 @@ export function faMoney(value: number): string {
   return `${faAmount(value)} ${value >= 1e9 ? "میلیارد" : "میلیون"}`;
 }
 
+/** «۱٫۴۷ تا ۱٫۶۳ میلیارد», but «۸۵۰ میلیون تا ۱٫۷۲ میلیارد»: one unit word only
+ *  when both ends share it, or the cheap end reads a thousand times too dear. */
+export function faRange(low: number, high: number): string {
+  return `${low < 1e9 && high >= 1e9 ? faMoney(low) : faAmount(low)} تا ${faMoney(high)}`;
+}
+
 /** A stored moment as a Tehran calendar date, in the parts asked for. */
 export function faDay(iso: string | number, options: Intl.DateTimeFormatOptions): string {
   return new Date(iso).toLocaleDateString("fa-IR", { timeZone: "Asia/Tehran", ...options });

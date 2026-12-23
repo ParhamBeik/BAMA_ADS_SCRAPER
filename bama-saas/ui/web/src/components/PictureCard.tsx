@@ -6,7 +6,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { ListingActions } from "@/ui";
 import { faCount, faName, trimNote } from "@/format";
-import { conditionTag, type Deal } from "./DealCard";
+import { conditionTag, DEAL_REASON, type Deal } from "./DealCard";
 import { priceLabel, PricePlate, PriceStrip, type PriceLabel } from "./PriceParts";
 
 /** Board reasons that doubt the price itself, not only the bargain. */
@@ -54,6 +54,9 @@ export function PictureCard({ deal }: { deal: Deal }) {
         ) : null}
         {/* The seller's own explanation for a low price has to be on the card. */}
         {deal.condition_flagged && <p className="pic-warn">توجه: {conditionTag(deal)}</p>}
+        {deal.deal_status === "check" && Boolean(deal.deal_reasons?.length) && (
+          <p className="pic-warn">بررسی کنید: {deal.deal_reasons!.map((r) => DEAL_REASON[r] ?? r).join("، ")}</p>
+        )}
         <p>{facts}</p>
       </div>
     </article>

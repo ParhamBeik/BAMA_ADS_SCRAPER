@@ -1857,7 +1857,7 @@ body:has(.front) { background: var(--p-bg); overflow-x: clip; }
   display: grid; place-items: center; height: min(56vh, 520px); max-width: 860px; margin-inline: auto;
   border-radius: 8px; overflow: hidden;
 }
-.car-photo img { max-width: 100%; max-height: 100%; min-height: 0; object-fit: contain; border-radius: 8px; }
+.car-photo img { width: 100%; height: 100%; min-height: 0; object-fit: contain; }
 .car-photo.is-empty {
   align-content: center; height: 200px; padding: 16px; border: 1.5px solid var(--p-rule);
   color: var(--p-soft); font-size: 22px; font-weight: 700; text-align: center;
@@ -1868,7 +1868,7 @@ body:has(.front) { background: var(--p-bg); overflow-x: clip; }
   width: 76px; height: 56px; min-height: 44px; padding: 0; overflow: hidden;
   border: 2px solid transparent; border-radius: 6px; background: none;
 }
-.car-thumbs button[aria-pressed="true"] { border-color: var(--p-ink); }
+.car-thumbs button[aria-current] { border-color: var(--p-ink); }
 .car-thumbs img { width: 100%; height: 100%; object-fit: cover; }
 
 .car-answer { display: grid; grid-template-columns: 1.15fr 1fr; align-items: start; gap: 26px clamp(24px, 5vw, 70px); }
@@ -1924,8 +1924,9 @@ body:has(.front) { background: var(--p-bg); overflow-x: clip; }
 .days-bar { position: relative; height: 34px; margin-block: 14px 12px; background: var(--p-band); }
 .days-bar i { position: absolute; inset: 0 auto 0 0; background: var(--p-ink); }
 .days-bar b { position: absolute; top: -7px; bottom: -7px; width: 4px; margin-left: -2px; background: var(--over); }
+.price-steps ~ .car-days, .soft + .car-days, .car-days + .car-trend { margin-top: 34px; }
 .car-days .usual { color: var(--over); }
-.car-trend { display: block; margin-top: 34px; }
+.car-trend { display: block; }
 
 .car-words { display: grid; grid-template-columns: 1.2fr 1fr; gap: 26px clamp(28px, 5vw, 70px); }
 .car-words p { max-width: 65ch; margin: 10px 0 0; line-height: 1.9; white-space: pre-line; overflow-wrap: anywhere; }

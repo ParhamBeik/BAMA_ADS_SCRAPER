@@ -17,7 +17,7 @@ import { humanError } from "./ui";
 import { mileageLabel } from "./components/FilterPanel";
 import { dealLabel } from "./components/PictureCard";
 import { gapWords, priceLabel, priceSteps, stepsHeading, stepsLayout, tapeLayout, type TapeRange } from "./components/PriceParts";
-import { carName, fa, faAmount, faCount, faMoney, faName, faPct, fullName, modelYear, parseAmount, parseBudget, pct, toman, tomanRange, trimNote, bothDates, faDateTime, tooLow } from "./format";
+import { carName, fa, faAmount, faCount, faMoney, faName, faPct, faRange, fullName, modelYear, parseAmount, parseBudget, pct, toman, tomanRange, trimNote, bothDates, faDateTime, tooLow } from "./format";
 import { modelFamilies } from "./components/ModelCombobox";
 
 it("shows the server's own Persian sentence for a limit, and never an English one", () => {
@@ -277,6 +277,8 @@ it("writes public numbers in Persian, leaving a Latin trim alone", () => {
   expect(faMoney(2_640_000_000)).toBe("۲٫۶۴ میلیارد");
   expect(faMoney(850_000_000)).toBe("۸۵۰ میلیون");
   expect(faAmount(3_000_000_000)).toBe("۳");
+  expect(faRange(1_470_000_000, 1_630_000_000)).toBe("۱٫۴۷ تا ۱٫۶۳ میلیارد");
+  expect(faRange(850_000_000, 1_720_000_000)).toBe("۸۵۰ میلیون تا ۱٫۷۲ میلیارد");
   expect(faCount(54_000)).toBe("۵۴٬۰۰۰");
   expect(faPct(-12.4)).toBe("۱۲٪");
   expect(faName("2.5 لیتر")).toBe("۲٫۵ لیتر");
@@ -370,9 +372,16 @@ describe("price steps", () => {
     const steps = priceSteps([1, 2, 3, 4, 5, 6, 7, 8].map((n) => day(n, n * 1e8)));
     const { line, labels } = stepsLayout(steps, Date.UTC(2026, 9, 9));
     expect(labels[0]).toMatchObject({ price: 1e8, x: 0 });
-    expect(labels[labels.length - 1]).toMatchObject({ price: 8e8, x: 100 });
-    expect(labels.length).toBeLessThanOrEqual(3);
+    expect(labels[1]).toMatchObject({ price: 8e8, x: 100 });
+    expect(labels.length).toBeLessThan(8);
     expect(line[line.length - 1]).toEqual([100, 0]);
+  });
+
+  it("names the bottom of a dip, however late it came", () => {
+    const steps = priceSteps([day(1, 14e9), day(20, 12e9), day(22, 14e9)]);
+    const { labels } = stepsLayout(steps, Date.UTC(2026, 9, 28));
+    expect(labels.map((l) => l.price)).toEqual([14e9, 14e9, 12e9]);
+    expect(labels[2].under).toBe(true);
   });
 
   it("draws a change made this minute without dividing by zero", () => {

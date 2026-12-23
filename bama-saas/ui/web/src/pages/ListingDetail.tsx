@@ -12,13 +12,13 @@ import { useAuth, useMlEnabled } from "../auth";
 import { DEAL_REASON, type Deal } from "../components/DealCard";
 import { FollowButton } from "../components/FollowButton";
 import { ModelEstimate } from "../components/ModelEstimate";
-import { PictureCard, priceDoubted } from "../components/PictureCard";
+import { dealLabel, PictureCard, priceDoubted } from "../components/PictureCard";
 import {
   DaysBar, gapWords, priceLabel, PricePlate, priceSteps, PriceSteps, PriceTape, STRIP_REACH,
   stepsHeading, TREND_DAYS, TrendBody, type PricePoint, type TapeRange, type Trend,
 } from "../components/PriceParts";
 import { qs } from "../filters";
-import { faAmount, faCount, faDay, faMoney, faName, faPct, fullName, tooLow, trimNote } from "../format";
+import { faCount, faDay, faMoney, faName, faPct, faRange, fullName, tooLow, trimNote } from "../format";
 import { Async, BamaLink, FLAG_LABEL, HowWeKnow, ListingActions } from "../ui";
 import type { Distribution, PriceRange, Verdict } from "../ui";
 
@@ -122,7 +122,7 @@ function Gallery({ name, urls }: { name: string; urls: string[] }) {
         <div className="car-thumbs">
           {shown.map((url, i) => (
             <button key={url} type="button" aria-label={`عکس ${faCount(i + 1)}`}
-              aria-pressed={url === current} onClick={() => setChosen(url)}>
+              aria-current={url === current || undefined} onClick={() => setChosen(url)}>
               <img src={url} alt="" loading="lazy" onError={() => drop(url)} />
             </button>
           ))}
@@ -197,7 +197,7 @@ function Headline({ ad, fair, state }: { ad: Ad; fair: FairPrice; state: Judgeme
   if (state.thin) {
     return (
       <>
-        <strong>مشابه‌ها از {faAmount(range.low)} تا {faMoney(range.high)}</strong>
+        <strong>مشابه‌ها از {faRange(range.low, range.high)}</strong>
         <p className="rare">
           {range.reasons.includes("few_peers")
             ? `داده کم: فقط ${similar}` : `داده کم: قیمت ${similar} پراکنده است`}
@@ -378,9 +378,11 @@ function Similar({ ad }: { ad: Ad }) {
           {({ results }) => (
             <>
               <div className="pic-cards similar">{results.map((d) => <PictureCard key={d.code} deal={d} />)}</div>
-              <p className="soft strip-scale">
-                خط زیر هر قیمت: راست {faPct(STRIP_REACH)} ارزان‌تر، چپ {faPct(STRIP_REACH)} گران‌تر از قیمت معمول
-              </p>
+              {results.some((d) => dealLabel(d) !== "rare") && (
+                <p className="soft strip-scale">
+                  خط زیر هر قیمت: راست {faPct(STRIP_REACH)} ارزان‌تر، چپ {faPct(STRIP_REACH)} گران‌تر از قیمت معمول
+                </p>
+              )}
             </>
           )}
         </Async>
@@ -449,6 +451,9 @@ function Car({ ad, fair, deal, history }: {
   const starts = [ad.first_seen_at, ad.publish_at].filter(Boolean).map((d) => Date.parse(d!));
   const days = starts.length ? Math.max(0, Math.floor((end - Math.min(...starts)) / DAY)) : null;
   const state = judge(ad, fair.data, deal.data);
+  // A price that never changed leaves half the band empty; the days fill it.
+  const flat = history.isError || (history.data && priceSteps(history.data.series ?? []).length < 2);
+  const onSale = days != null && <DaysPart ad={ad} days={days} />;
   // Neither the word nor the warning may change after it is read.
   const judged = !fair.isLoading && !deal.isLoading;
   return (
@@ -487,9 +492,10 @@ function Car({ ad, fair, deal, history }: {
           <Async query={history} shape="chart">
             {(rows) => <StepsPart history={rows.series ?? []} ad={ad} end={end} />}
           </Async>
+          {flat && onSale}
         </div>
         <div>
-          {days != null && <DaysPart ad={ad} days={days} />}
+          {!flat && onSale}
           {ad.model_id != null && <TrendPart ad={ad} />}
         </div>
       </section>

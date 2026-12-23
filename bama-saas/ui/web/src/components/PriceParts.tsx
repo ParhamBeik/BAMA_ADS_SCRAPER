@@ -5,7 +5,7 @@
  * `inset-inline-start` in a right-to-left page, so 0% is the cheap end.
  */
 import { useSyncExternalStore, type CSSProperties } from "react";
-import { faAmount, faCount, faDay, faMoney, faPct } from "@/format";
+import { faAmount, faCount, faDay, faMoney, faName, faPct, faRange } from "@/format";
 
 export const PRICE_LABELS = {
   best: "خیلی خوب",
@@ -156,8 +156,10 @@ function useNarrow() {
  *  page is about one car. One per page. */
 export function PriceTape({ prices, range, mine }: { prices: number[]; range: TapeRange; mine?: number | null }) {
   const t = tapeLayout(prices, range, useNarrow(), mine);
+  // The scale names its unit once, so every number on it has to be in that unit.
+  const billions = t.ticks.some((k) => k.value >= 1e9);
   const who = t.rare ? "بازه‌ی محتمل قیمت" : "نیمی از آگهی‌ها";
-  const said = `${who}، از ${faMoney(t.from)} تا ${faMoney(t.to)} تومان`;
+  const said = `${who}، از ${faRange(t.from, t.to)} تومان`;
   return (
     <figure className="price-tape">
       <div className={`tape-face${t.rare ? " is-rare" : ""}`} role="img"
@@ -182,19 +184,19 @@ export function PriceTape({ prices, range, mine }: { prices: number[]; range: Ta
         ) : (
           <div className="tape-label" style={start(t.shade.x + t.shade.width / 2)}>
             <small>{who}</small>
-            {faAmount(t.from)} تا {faMoney(t.to)}
+            {faRange(t.from, t.to)}
           </div>
         )}
       </div>
       <div className="tape-numbers" aria-hidden="true">
         {t.ticks.filter((k) => k.major && k.x > 5 && k.x < 95).map((k) => (
-          <i key={k.value} style={start(k.x)}>{faAmount(k.value)}</i>
+          <i key={k.value} style={start(k.x)}>{billions ? faName(Number((k.value / 1e9).toFixed(2))) : faAmount(k.value)}</i>
         ))}
       </div>
       <figcaption>
-        {t.needle && <strong>{who} از {faAmount(t.from)} تا {faMoney(t.to)} است. </strong>}
+        {t.needle && <strong>{who} از {faRange(t.from, t.to)} است. </strong>}
         {t.needle?.off && "قیمت این آگهی بیرون از این خط‌کش است. "}
-        هر نقطه یک آگهی است، به {t.ticks.some((k) => k.value >= 1e9) ? "میلیارد" : "میلیون"} تومان.
+        هر نقطه یک آگهی است، به {billions ? "میلیارد" : "میلیون"} تومان.
         {t.outside > 0 && ` ${faCount(t.outside)} آگهی بیرون از این بازه است.`}
       </figcaption>
     </figure>
@@ -266,11 +268,12 @@ export function stepsHeading(steps: PriceStep[]): string {
   return downs === 0 ? `${times} گران‌تر شده` : `${times} تغییر قیمت`;
 }
 
-/** Share of the chart a price label needs, on the narrowest phone. */
-const LABEL_ROOM = 30;
+/** Share of the chart a price label needs on the narrowest phone: across, and up. */
+const LABEL_WIDTH = 30;
+const LABEL_HEIGHT = 24;
 
 /** The stepped line and which steps have room for a label. The first and the
- *  last always do; the rest are in the list under the chart. */
+ *  last come first and always do; the rest are in the list under the chart. */
 export function stepsLayout(steps: PriceStep[], end: number) {
   const from = steps[0].at;
   const span = Math.max(1, end - from);
@@ -283,18 +286,24 @@ export function stepsLayout(steps: PriceStep[], end: number) {
     y: height ? 100 - ((s.price - lo) / height) * 100 : 50,
   }));
   const line = points.flatMap((p, i) => [[p.x, p.y], [points[i + 1]?.x ?? 100, p.y]]);
-  let used = LABEL_ROOM;
-  const labels = points.flatMap((p, i) => {
+  const all = points.map((p, i) => {
     const last = i === points.length - 1;
-    const x = i === 0 ? 0 : last ? 100 : (p.x + points[i + 1].x) / 2;
-    if (i > 0 && !last) {
-      if (x - LABEL_ROOM / 2 < used || x + LABEL_ROOM / 2 > 100 - LABEL_ROOM) return [];
-      used = x + LABEL_ROOM / 2;
-    }
     // On the side the line does not leave from.
     const next = points[i + 1] ?? points[i - 1];
-    return [{ price: p.price, x, y: p.y, under: Boolean(next && next.price > p.price) }];
+    return {
+      price: p.price, y: p.y, under: Boolean(next && next.price > p.price),
+      x: i === 0 ? 0 : last ? 100 : (p.x + points[i + 1].x) / 2,
+    };
   });
+  const side = (l: { x: number }) => l.x * (1 - LABEL_WIDTH / 100); // its left edge
+  const labels = all.length > 1 ? [all[0], all[all.length - 1]] : [all[0]];
+  // The cheapest and dearest first: they are the ones worth reading.
+  const rest = all.slice(1, -1).sort((a, b) => Math.abs(b.y - 50) - Math.abs(a.y - 50));
+  for (const label of rest) {
+    const clash = labels.some((l) =>
+      Math.abs(side(l) - side(label)) < LABEL_WIDTH && Math.abs(l.y - label.y) < LABEL_HEIGHT);
+    if (!clash) labels.push(label);
+  }
   return { line, labels };
 }
 
@@ -309,7 +318,7 @@ export function PriceSteps({ steps, end, over }: { steps: PriceStep[]; end: numb
           <polyline points={line.map(([x, y]) => `${x.toFixed(2)},${y.toFixed(2)}`).join(" ")} />
         </svg>
         {labels.map((l) => (
-          <b key={l.x} dir="rtl" className={l.under ? "under" : undefined}
+          <b key={`${l.x}:${l.y}`} dir="rtl" className={l.under ? "under" : undefined}
              style={{ left: `${l.x}%`, top: `${l.y}%`, "--shift": `${-l.x}%` } as CSSProperties}>
             {faMoney(l.price)}
           </b>

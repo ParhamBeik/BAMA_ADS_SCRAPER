@@ -15,7 +15,7 @@ import { onePerSeller, type DealBoard } from "../components/DealCard";
 import { PictureCard } from "../components/PictureCard";
 import { PriceTape, STRIP_REACH, TREND_DAYS, TrendBody, type TapeRange, type Trend } from "../components/PriceParts";
 import { qs, useFilters } from "../filters";
-import { conditionLabel, faAmount, faCount, faDay, faMoney, faName, faPct, fullName } from "../format";
+import { conditionLabel, faCount, faDay, faMoney, faName, faPct, faRange, fullName } from "../format";
 import { Async } from "../ui";
 
 const SHORTLIST = 6;
@@ -72,7 +72,7 @@ function Answer({ tape }: { tape: Tape }) {
             conditionLabel(tape.condition)].join("، ")}
         </p>
         <strong>
-          {low ? `${faAmount(range.low)} تا ${faMoney(range.high)} تومان` : `${faMoney(range.median)} تومان`}
+          {low ? `${faRange(range.low, range.high)} تومان` : `${faMoney(range.median)} تومان`}
         </strong>
       </div>
       <p className="answer-basis">
