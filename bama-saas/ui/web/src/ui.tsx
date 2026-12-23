@@ -17,6 +17,7 @@ import { AlertTriangle, Database, ExternalLink, Heart, Info } from "lucide-react
 import { Link } from "react-router-dom";
 import { ApiError, api, type Envelope, type Paginated } from "./api";
 import { useAuth } from "./auth";
+import { useAskAccount } from "./intent";
 import { fa, faDateTime, latinDigits, num, parseAmount, pct, since, toman, tomanRange } from "./format";
 
 /**
@@ -727,12 +728,16 @@ interface Favorite {
   code: string;
 }
 
+const SAVE_REASON = "برای ذخیره‌ی این خودرو حساب لازم است. بعد از ورود به همین‌جا برمی‌گردید.";
+
 /** Save / unsave one ad. Saving is the only write the product has left. */
 export function ListingActions({ code, compact = false, name }: { code: string; compact?: boolean; name?: string }) {
   const client = useQueryClient();
-  const { logout } = useAuth();
+  const { user, logout } = useAuth();
+  const askAccount = useAskAccount();
   const favorites = useQuery({
     queryKey: ["favorites"],
+    enabled: Boolean(user),
     queryFn: ({ signal }) => api.get<Paginated<Favorite>>("/api/favorites/", signal),
   });
   const saved = Boolean(favorites.data?.results.some((f) => f.code === code));
@@ -745,15 +750,17 @@ export function ListingActions({ code, compact = false, name }: { code: string; 
     onSuccess: () => client.invalidateQueries({ queryKey: ["favorites"] }),
     // An expired session made the tap do nothing. Session auth answers it with
     // 403 (not 401), and so does a CSRF failure for a live session, so ask the
-    // server which it was. Signing out locally swaps in the signed-out routes,
-    // which remember this page and send the reader to /login; signing back in
-    // resumes here.
+    // server which it was before asking the reader to sign in again.
     onError: async (err) => {
       if (!(err instanceof ApiError) || (err.status !== 401 && err.status !== 403)) return;
       const me = await api.get<{ authenticated?: boolean }>("/api/auth/me/").catch(() => null);
-      if (me?.authenticated === false) void logout();
+      if (me?.authenticated !== false) return;
+      await logout();
+      askAccount(SAVE_REASON);
     },
   });
+
+  const tap = () => (user ? toggle.mutate() : askAccount(SAVE_REASON));
 
   // Compact: an icon on the card photo, so a car can be saved straight from a
   // grid without opening it. Full: the labelled button on the listing page.
@@ -762,7 +769,7 @@ export function ListingActions({ code, compact = false, name }: { code: string; 
       <button
         type="button"
         className={`save-fab${saved ? " on" : ""}`}
-        onClick={(e) => { e.stopPropagation(); e.preventDefault(); toggle.mutate(); }}
+        onClick={(e) => { e.stopPropagation(); e.preventDefault(); tap(); }}
         disabled={toggle.isPending}
         aria-pressed={saved}
         aria-label={`${saved ? "حذف از فهرست من" : "ذخیره در فهرست من"}${name ? ` — ${name}` : ""}`}
@@ -776,7 +783,7 @@ export function ListingActions({ code, compact = false, name }: { code: string; 
     <button
       type="button"
       className={`save-btn${saved ? " on" : ""}`}
-      onClick={(e) => { e.stopPropagation(); toggle.mutate(); }}
+      onClick={(e) => { e.stopPropagation(); tap(); }}
       disabled={toggle.isPending}
       aria-pressed={saved}
     >

@@ -2,6 +2,7 @@
 
 from rest_framework import serializers
 
+from apps.common.contacts import hide_contacts
 from apps.common.verify import MAX_PLAUSIBLE_MILEAGE
 from apps.core import images
 from apps.core.models import Ad, Brand, NotifierSettings, Variant
@@ -70,6 +71,19 @@ class AdSerializer(serializers.ModelSerializer):
     bama_url = serializers.SerializerMethodField()
     feed_evidence = serializers.SerializerMethodField()
     detail_evidence = serializers.SerializerMethodField()
+
+    def to_representation(self, obj) -> dict:
+        """A signed-out visitor reads the seller's text without phone numbers.
+
+        Fails closed: no request in the context counts as signed out.
+        """
+        data = super().to_representation(obj)
+        request = self.context.get("request")
+        if request is None or not request.user.is_authenticated:
+            for field in ("title", "description"):
+                if data.get(field):
+                    data[field] = hide_contacts(data[field])
+        return data
 
     def get_feed_evidence(self, obj) -> dict:
         return {"state": obj.status, "last_seen_at": obj.last_seen_at}

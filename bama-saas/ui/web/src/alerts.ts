@@ -15,9 +15,12 @@
  */
 import { useQuery } from "@tanstack/react-query";
 import { api } from "./api";
+import { useAuth } from "./auth";
 
 export function useUnreadAlerts() {
+  const { user } = useAuth();
   return useQuery({
+    enabled: Boolean(user),
     queryKey: ["alerts-unread"],
     queryFn: ({ signal }) =>
       api.get<{ unread: number }>("/api/alerts/unread-count/", signal),

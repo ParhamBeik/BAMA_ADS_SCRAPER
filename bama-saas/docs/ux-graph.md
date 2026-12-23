@@ -21,8 +21,9 @@ flowchart TD
 ### After (3-block Home, 3-tab /cars, unified Valuation, 3-tab /control)
 ```mermaid
 flowchart TD
-  OUT([Signed out]) --> LOGIN["/login"] <--> SIGNUP["/signup"]
-  LOGIN --> HOME["/ Home (3 blocks: Search, BestBuys, Market Price Index)"]
+  OUT([Signed out]) --> HOME & PRICE & CARS & DET
+  OUT -->|Save, follow, or open Mine| LOGIN["/login"] <--> SIGNUP["/signup"]
+  LOGIN -->|Back to the same place| HOME["/ Home (3 blocks: Search, BestBuys, Market Price Index)"]
   HOME -->|Model search / Budget| PRICE["/price (URL-persisted ModelBrowser, flat Insights, filter-preserving Compare)"]
   HOME -->|All Deals| CARS["/cars (3 tabs: All Ads, Top Deals, All Deals)"]
   HOME -->|Deal card| DET["/listing/:code (1 unified Valuation Card + collapsible ML, smart back link)"]

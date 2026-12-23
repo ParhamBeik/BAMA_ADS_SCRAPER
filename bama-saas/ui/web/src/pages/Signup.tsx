@@ -3,6 +3,7 @@ import { ArrowRight } from "lucide-react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
 import { useAuth } from "../auth";
+import { currentIntent } from "../intent";
 import {
   AuthLayout,
   EMAIL_RE,
@@ -99,7 +100,7 @@ export function Signup() {
     <AuthLayout
       eyebrow="آغاز کار با بازار خودرو باما"
       heading="حساب خود را بسازید"
-      intro="آگهی‌های مهم را ذخیره کنید و همه‌چیز را یکجا در دسترس داشته باشید."
+      intro={currentIntent()?.reason ?? "آگهی‌های مهم را ذخیره کنید و همه‌چیز را یکجا در دسترس داشته باشید."}
       footer={
         <>
           از پیش حساب دارید؟ <Link to="/login">وارد شوید</Link>

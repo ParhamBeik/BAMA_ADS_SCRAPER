@@ -36,7 +36,9 @@ const server = createServer((request, response) => {
     response.end("bad request");
     return;
   }
-  const relative = requested === "/" ? "/index.html" : requested;
+  // Like nginx: an app route is the shell, and only a file path can be missing.
+  const isRoute = !extname(requested) && !requested.startsWith("/api/");
+  const relative = isRoute ? "/index.html" : requested;
   const file = join(root, relative);
   if (!file.startsWith(root) || !existsSync(file) || !statSync(file).isFile()) {
     response.writeHead(404);
