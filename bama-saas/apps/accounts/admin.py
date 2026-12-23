@@ -8,6 +8,7 @@ from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 from django.contrib.auth.forms import ReadOnlyPasswordHashField, UserChangeForm
 
+from apps.accounts import phone
 from apps.accounts.models import User
 
 
@@ -32,14 +33,18 @@ class UserAdmin(BaseUserAdmin):
     list_filter = ("is_staff", "is_active")
     search_fields = ("email",)
     filter_horizontal = ("groups", "user_permissions")
-    readonly_fields = ("last_login", "date_joined")
+    readonly_fields = ("phone_masked", "last_login", "date_joined")
     fieldsets = (
-        (None, {"fields": ("email", "password", "full_name")}),
+        (None, {"fields": ("email", "phone_masked", "password", "full_name")}),
         ("Permissions", {"fields": (
             "is_active", "is_staff", "is_superuser", "groups", "user_permissions",
         )}),
         ("Dates", {"fields": ("last_login", "date_joined")}),
     )
+
+    @admin.display(description="phone")
+    def phone_masked(self, user):
+        return phone.masked(user.phone) or "-"
 
     def has_add_permission(self, request):
         # createsuperuser is the documented path; this form would need a

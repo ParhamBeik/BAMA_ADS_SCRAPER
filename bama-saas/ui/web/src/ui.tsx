@@ -832,60 +832,6 @@ export interface Distribution {
 /** Where an ask sits against what its peers support. */
 export type Verdict = "below" | "inline" | "above" | "unknown";
 
-/** Which comparison produced a valuation. Peers never widen past `exact`. */
-export type Basis = "exact" | "none";
-
-const VERDICT_WORD: Record<Verdict, string> = {
-  below: "پایین‌تر از حد معمول",
-  inline: "در حد معمول",
-  above: "بالاتر از حد معمول",
-  unknown: "بدون ارزیابی",
-};
-
-/** Who the peers were, printed with every valuation. */
-const BASIS_NOTE: Record<Basis, (n: number) => string> = {
-  exact: (n) => `${fa(n)} آگهی هم‌گروه`,
-  none: () => "",
-};
-/**
- * The headline a buyer can act on without reading anything else.
- *
- * Deliberately says "above/below what is typical" rather than
- * "overpriced/underpriced": the number is a comparison against peers, not a
- * judgement of the seller, and the cohort behind it can be eight cars.
- */
-export function PriceVerdict({
-  verdict,
-  gapPct,
-  basis,
-  peerCount,
-  confidence,
-}: {
-  verdict?: Verdict;
-  gapPct?: number | null;
-  basis?: Basis;
-  peerCount?: number | null;
-  confidence?: string;
-}) {
-  if (!verdict || verdict === "unknown") return null;
-  const size = Math.abs(gapPct ?? 0);
-  return (
-    <div className={`verdict verdict-${verdict}`}>
-      <strong>
-        {verdict === "inline" || size < 1
-          ? VERDICT_WORD[verdict]
-          : `${pct(size, 0)} ${VERDICT_WORD[verdict]}`}
-      </strong>
-      {basis && basis !== "none" && peerCount != null && (
-        <span className="muted">{BASIS_NOTE[basis](peerCount)}</span>
-      )}
-      {confidence === "low" && (
-        <span className="badge warn">اطمینان: کم</span>
-      )}
-    </div>
-  );
-}
-
 /**
  * What a reader must know before trusting a range, as short tags — how many
  * cars, too loose, old prices, two price groups — with the full sentences
@@ -976,68 +922,6 @@ export function LowConfidenceRange({ range, compact }: {
         <span className="badge warn">اطمینان کم</span>
       </div>
       {!compact && <p className="stat-sub">{why.join(" ")}</p>}
-    </div>
-  );
-}
-
-/**
- * Where one asking price sits among its peers.
- *
- * The components table answers "how was this number built"; this answers "is
- * this car cheap", which is the question people actually arrive with. The drawn
- * band is p10-p90, not min-max: one 5.8-trillion-toman typo listing would
- * otherwise squash every real car into the leftmost pixel.
- */
-export function PriceBar({
-  distribution,
-  asking,
-}: {
-  distribution?: Distribution;
-  asking?: number | null;
-}) {
-  if (!distribution?.count || asking == null) return null;
-  const { p10, p25, median, p75, p90 } = distribution;
-  const span = p90 - p10 || 1;
-  // Clamped, so a listing outside the drawn band still renders on the bar
-  // (pinned to its edge) rather than escaping the container.
-  const at = (v: number) => `${Math.min(100, Math.max(0, ((v - p10) / span) * 100))}%`;
-  const cheaper = asking < median;
-
-  return (
-    <div className="price-bar">
-      <div
-        className="price-bar-track"
-        role="img"
-        aria-label={
-          `قیمت این خودرو ${toman(asking)} تومان است، در برابر میانه ` +
-          `${toman(median)} تومان در ${distribution.count} آگهی مشابه`
-        }
-      >
-        <div
-          className="price-bar-iqr"
-          style={{ insetInlineStart: at(p25), width: `calc(${at(p75)} - ${at(p25)})` }}
-        />
-        <div className="price-bar-median" style={{ insetInlineStart: at(median) }} />
-        <div
-          className={`price-bar-you${cheaper ? " good" : ""}`}
-          style={{ insetInlineStart: at(asking) }}
-        />
-      </div>
-      <div className="price-bar-scale">
-        <span>{toman(p10)}</span>
-        <span>{toman(p90)}</span>
-      </div>
-      <div className="price-bar-legend">
-        <span className={cheaper ? "up" : ""}>
-          این آگهی <b>{toman(asking)}</b>
-        </span>
-        <span className="muted">
-          میانه <b>{toman(median)}</b>
-        </span>
-        <span className="muted">
-          نیمه میانی <b>{toman(p25)}</b> تا <b>{toman(p75)}</b>
-        </span>
-      </div>
     </div>
   );
 }

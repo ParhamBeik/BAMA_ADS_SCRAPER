@@ -27,6 +27,7 @@ urlpatterns = [
     path("img/<str:code>/<int:index>/", views.listing_image, name="listing-image"),
 
     path("markets/", views.markets, name="markets"),
+    path("ads/<str:code>/similar/", views.similar_ads, name="ad-similar"),
     path("ads/<str:code>/price-history/", views.ad_price_history, name="ad-price-history"),
 
     path("analytics/deal-scores/", views.deal_scores, name="deal-scores"),

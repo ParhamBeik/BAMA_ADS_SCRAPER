@@ -34,6 +34,7 @@ from rest_framework.generics import ListAPIView
 from rest_framework.permissions import AllowAny, IsAdminUser, IsAuthenticated
 from rest_framework.response import Response
 
+from apps.common.contacts import hide_contacts
 from apps.common.parsing import normalize_model_year
 from apps.common.verify import MAX_JALALI_YEAR, MIN_JALALI_YEAR
 from apps.core import explorer, images, pricing, pulse, research
@@ -973,6 +974,33 @@ def deal_score_detail(request, code: str):
     # Same queryset as the board, so the detail card can never disagree with the
     # row the reader clicked.
     return Response(_deal_score_row(get_object_or_404(_deal_score_qs(), ad_id=code)))
+
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def similar_ads(request, code: str):
+    """A few live cars like this one, as the same rows the deal board serves.
+
+    A car whose group is too thin to score has no stored row; it is still a real
+    car on sale, so it is listed without a discount.
+    """
+    ad = get_object_or_404(verified(Ad.objects.defer(*_UNSHOWN_AD_FIELDS)), code=code)
+    codes = explorer.similar_codes(ad)
+    ads = (Ad.objects.select_related("city", "variant", "ml")
+           .defer(*_UNSHOWN_AD_FIELDS).in_bulk(codes))
+    scores = {s.ad_id: s for s in DealScoreCache.objects.filter(ad_id__in=codes)}
+    usual = explorer.usual_prices(ads.values())
+    now = timezone.now()
+    rows = []
+    for found in (ads[c] for c in codes if c in ads):
+        score = scores.get(found.pk) or DealScoreCache(ad=found)
+        score.ad = found  # already loaded with its city, trim and estimate
+        row = _deal_score_row(score, now=now)
+        if not request.user.is_authenticated:
+            row["title"] = hide_contacts(row["title"])
+        rows.append({**row, "usual": usual.get(found.pk),
+                     "age_days": (now - found.first_seen_at).days if found.first_seen_at else None})
+    return Response({"results": rows})
 
 
 def _series_sample(series: list[dict]) -> dict:

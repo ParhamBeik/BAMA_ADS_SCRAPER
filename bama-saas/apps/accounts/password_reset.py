@@ -62,6 +62,8 @@ def _run(email: str) -> None:
 
 def send_reset(email: str) -> None:
     for user in User.objects.filter(email__iexact=email, is_active=True):
+        if not user.has_email:
+            continue  # a phone-only account's address is a placeholder
         key = f"password-reset-mail:{user.pk}"
         if not cache.add(key, 1, MAIL_EVERY_SECONDS):
             continue

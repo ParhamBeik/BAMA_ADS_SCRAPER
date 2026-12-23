@@ -6,6 +6,7 @@ must never fail open.
 """
 
 import os
+import tempfile
 from datetime import timedelta
 from pathlib import Path
 
@@ -150,6 +151,18 @@ PASSWORD_RESET_ENABLED = all(
     (EMAIL_HOST, EMAIL_HOST_USER, EMAIL_HOST_PASSWORD, DEFAULT_FROM_EMAIL, SITE_URL))
 PASSWORD_RESET_TIMEOUT = 60 * 60
 
+# Sign-in with a code sent to a mobile number. Off by default, and it stays off
+# without a sender (apps/accounts/sms.py). There is no real provider yet, only a
+# pretend one that writes to a private file, and never on a deployed site: people
+# there would wait for a message that is never sent.
+PHONE_SIGN_IN_ENABLED = os.environ.get("PHONE_SIGN_IN_ENABLED") == "1"
+SMS_SENDER = "pretend" if DEBUG else ""
+SMS_PRETEND_FILE = Path(tempfile.gettempdir()) / "bama-pretend-sms.txt"
+# Codes per number, then for the whole site: every message costs money.
+PHONE_CODES_PER_HOUR = 5
+PHONE_CODES_PER_DAY = 10
+PHONE_CODES_SITE_PER_DAY = 300
+
 LANGUAGE_CODE = "en-us"
 TIME_ZONE = "UTC"
 USE_TZ = True
@@ -209,6 +222,9 @@ REST_FRAMEWORK = {
         "login": os.environ.get("THROTTLE_LOGIN", "10/min"),
         "register": os.environ.get("THROTTLE_REGISTER", "5/min"),
         "password": os.environ.get("THROTTLE_PASSWORD", "5/min"),
+        # Phone codes, per address: asking for one, and typing one in.
+        "phone_code": "20/hour",
+        "phone_check": "60/hour",
         # Text searches by a signed-out address. The box searches on Enter or on
         # leaving it, never per letter, so a person stays far below this.
         "search": os.environ.get("THROTTLE_SEARCH") or "30/min",

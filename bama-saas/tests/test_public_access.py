@@ -18,17 +18,19 @@ from apps.core.models import Ad, Brand, Model
 OPEN = {
     # Cars, one car, prices and trends.
     "brand-list", "brand-detail", "ad-list", "ad-detail", "cities", "model-search",
-    "model-variants", "model-explore", "model-tape", "listing-thumb", "listing-image",
+    "model-variants", "model-explore", "model-tape", "ad-similar", "listing-thumb", "listing-image",
     "ad-price-history", "fair-price", "deal-scores", "deal-score-detail",
     "market-index", "market-overview-public", "movement", "market-read",
     "affordable", "liquidity", "depreciation", "models", "ad-prediction",
     # Getting an account, or finding out you have none.
     "auth-me", "auth-register", "auth-email-available", "auth-login",
     "auth-password-reset", "auth-password-reset-confirm",
+    "auth-phone-code", "auth-phone-sign-in",
 }
 MEMBER = {
     "markets", "movers", "turnover", "arrivals", "distribution",
     "auth-logout", "auth-logout-everywhere", "auth-password",
+    "auth-phone-link-code", "auth-phone-link", "auth-account", "auth-account-code",
     "favorite-list", "favorite-detail", "watchlist-list", "watchlist-detail",
     "watchlist-digest", "alert-rule-list", "alert-rule-detail", "alert-list",
     "alert-detail", "alert-mark-read", "alert-unread-count",

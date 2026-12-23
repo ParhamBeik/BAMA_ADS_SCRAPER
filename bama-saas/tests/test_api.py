@@ -2527,6 +2527,45 @@ def test_the_tape_shows_one_like_for_like_group(catalog, anonymous_client):
 
 
 @pytest.mark.django_db
+def test_one_cars_tape_is_the_group_its_verdict_came_from(catalog, anonymous_client):
+    url = "/api/ads/ad0/fair-price/"
+    body = anonymous_client.get(url).json()
+    assert body["tape"]["prices"] == [1_000_000_000 + i * 20_000_000 for i in range(8)]
+    assert body["tape"]["range"]["median"] == body["distribution"]["median"]
+    assert body["tape"]["range"]["confidence"] == "normal"
+
+    # Too thin to score: the car itself is not among the ads it is compared with.
+    Ad.objects.filter(code__in=[f"ad{i}" for i in range(3, 8)]).delete()
+    body = anonymous_client.get(url).json()
+    assert body["reason"] == "few_peers"
+    assert body["tape"]["prices"] == [1_020_000_000, 1_040_000_000]
+    assert body["tape"]["range"]["confidence"] == "low"
+    assert "prices" not in body["price_range"]
+
+
+@pytest.mark.django_db
+def test_similar_cars_are_the_closest_ones_on_sale(catalog, anonymous_client):
+    url = "/api/ads/ad0/similar/"
+    Ad.objects.filter(model=catalog["model"]).update(body_status="بدون رنگ")
+    # Nearest in price, but each is a worse match or not another car for sale.
+    Ad.objects.filter(code="ad1").update(description="پلاک منطقه آزاد")
+    Ad.objects.filter(code="ad2").update(year_jalali=1398)
+    Ad.objects.filter(code="ad3").update(status=Ad.Status.REMOVED)
+    Ad.objects.filter(code="ad4").update(reposted_from_id="ad0")
+    rows = anonymous_client.get(url).json()["results"]
+    assert [r["code"] for r in rows] == ["ad5", "ad6", "ad7", "ad2"]
+    # None of them is scored; they are still cars on sale, at a known price.
+    assert rows[0]["price"] == 1_100_000_000
+    assert rows[0]["discount_pct"] is None
+    assert rows[0]["usual"]["confidence"] == "low"
+
+    assert anonymous_client.get("/api/ads/nope/similar/").status_code == 404
+    # A car with no other of its model answers with none.
+    Ad.objects.exclude(code="ad0").delete()
+    assert anonymous_client.get(url).json() == {"results": []}
+
+
+@pytest.mark.django_db
 def test_the_shared_board_says_where_similar_ads_sit(catalog, api_client):
     Ad.objects.filter(model=catalog["model"]).update(body_status="بدون رنگ")
     Ad.objects.filter(code="ad0").update(publish_at=timezone.now())
@@ -2535,6 +2574,9 @@ def test_the_shared_board_says_where_similar_ads_sit(catalog, api_client):
     row = api_client.get("/api/analytics/deal-scores/").json()["results"][0]
     assert row["usual"]["confidence"] == "normal"
     assert 1_000_000_000 < row["usual"]["p25"] < row["usual"]["p75"] < 1_140_000_000
+    page = api_client.get("/api/ads/ad0/fair-price/").json()
+    assert row["usual"]["verdict"] == page["median_verdict"]
+    assert row["usual"]["median"] == page["distribution"]["median"]
     # A filtered board is computed per request, so it skips the extra query.
     row = api_client.get("/api/analytics/deal-scores/?year=1399").json()["results"][0]
     assert row["usual"] is None

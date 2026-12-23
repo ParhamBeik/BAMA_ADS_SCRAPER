@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { api } from "../api";
 import { useAuth } from "../auth";
 import { currentIntent } from "../intent";
+import { LegalNote, PhoneEntry } from "@/components/PhoneCode";
 import {
   AuthLayout,
   EMAIL_RE,
@@ -16,7 +17,8 @@ import {
 } from "@/components/AuthLayout";
 
 export function Signup() {
-  const { register } = useAuth();
+  const { register, phoneEnabled } = useAuth();
+  const [byEmail, setByEmail] = useState(false);
   const [email, setEmail] = useState("");
   const [emailTouched, setEmailTouched] = useState(false);
   const [taken, setTaken] = useState<boolean | null>(null);
@@ -96,6 +98,8 @@ export function Signup() {
           ? { text: "این ایمیل در دسترس است", tone: "up" as const }
           : null;
 
+  const usePhone = phoneEnabled && !byEmail;
+
   return (
     <AuthLayout
       eyebrow="آغاز کار با بازار خودرو باما"
@@ -107,6 +111,7 @@ export function Signup() {
         </>
       }
     >
+      {usePhone ? <PhoneEntry action="ساخت حساب" onEmail={() => setByEmail(true)} /> : (
       <form className="auth-form" onSubmit={onSubmit} noValidate>
         <FormError message={error} />
 
@@ -158,11 +163,18 @@ export function Signup() {
           </small>
         )}
 
+        <LegalNote />
         <button className="primary auth-submit" type="submit" disabled={!ready || submitting}>
           {submitting ? "در حال ساخت حساب…" : "ساخت حساب"}
           {!submitting && <ArrowRight size={17} />}
         </button>
+        {phoneEnabled && (
+          <button type="button" className="auth-other" onClick={() => setByEmail(false)}>
+            ساخت حساب با کد پیامکی
+          </button>
+        )}
       </form>
+      )}
     </AuthLayout>
   );
 }

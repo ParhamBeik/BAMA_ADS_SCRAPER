@@ -16,13 +16,30 @@ from django.contrib.auth.password_validation import validate_password
 from django.db.models import OuterRef
 from rest_framework import serializers
 
-from apps.accounts.models import AlertDelivery, AlertRule, Favorite, Watchlist
+from apps.accounts import phone
+from apps.accounts.models import (
+    PHONE_ONLY_DOMAIN,
+    AlertDelivery,
+    AlertRule,
+    Favorite,
+    Watchlist,
+)
 from apps.core import images
 from apps.core.filters import MAX_CARS
 from apps.core.models import Ad, Brand, Model, PriceDropEvent
 from apps.core.pricing import MIN_PEERS
 
 User = get_user_model()
+
+
+def user_payload(user) -> dict:
+    """What the browser is told about its own account.
+
+    A phone-only account answers an empty email, never its placeholder, and the
+    number is always masked.
+    """
+    return {"email": user.email if user.has_email else "",
+            "phone": phone.masked(user.phone), "is_staff": user.is_staff}
 
 
 class LoginSerializer(serializers.Serializer):
@@ -36,6 +53,8 @@ class RegisterSerializer(serializers.Serializer):
 
     def validate_email(self, value):
         email = value.strip().lower()
+        if email.endswith(f"@{PHONE_ONLY_DOMAIN}"):  # reserved for phone-only accounts
+            raise serializers.ValidationError("Enter a valid email address.")
         if User.objects.filter(email__iexact=email).exists():
             raise serializers.ValidationError("An account with this email already exists.")
         return email
