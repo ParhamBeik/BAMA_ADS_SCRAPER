@@ -32,7 +32,7 @@ export function PricePlate({ price, label }: { price: number; label?: PriceLabel
 
 /** Every strip runs from 20% under the usual price to 20% over it, so the marks
  *  in one list can be compared by eye. */
-const STRIP_REACH = 20;
+export const STRIP_REACH = 20;
 
 export function PriceStrip({ price, usual, band, label }: {
   price: number;
@@ -45,13 +45,11 @@ export function PriceStrip({ price, usual, band, label }: {
     Math.max(0, Math.min(100, place((v / usual - 1) * 100, -STRIP_REACH, STRIP_REACH)));
   const gap = Math.round((price / usual - 1) * 100);
   const words = gap === 0 ? "برابر قیمت معمول" : `${faPct(gap)} ${gap < 0 ? "زیر" : "بالای"} قیمت معمول`;
-  const x = at(price);
   return (
     <div className={`price-strip${label ? ` is-${label}` : ""}`} role="img" aria-label={words}>
       {band && <i style={{ ...start(at(band.p25)), width: `${at(band.p75) - at(band.p25)}%` }} />}
-      <b style={start(Math.max(1, Math.min(99, x)))} />
-      {/* Past the middle the words hang from the other side, or they leave the card. */}
-      <span style={x > 50 ? { insetInlineEnd: `${100 - x}%` } : start(Math.max(0, x - 1))}>{words}</span>
+      <b style={start(Math.max(1, Math.min(99, at(price))))} />
+      <span>{words}</span>
     </div>
   );
 }

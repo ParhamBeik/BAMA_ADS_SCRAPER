@@ -5,6 +5,7 @@
  * The chosen car lives in the URL (`/?model=12`), so an answer can be shared and
  * the back button works.
  */
+import { useState } from "react";
 import { keepPreviousData, useQueries, useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { api, type Envelope } from "../api";
@@ -12,7 +13,7 @@ import { useAuth } from "../auth";
 import { ModelCombobox, type ModelRow } from "../components/ModelCombobox";
 import { onePerSeller, type DealBoard } from "../components/DealCard";
 import { PictureCard } from "../components/PictureCard";
-import { PriceTape, type TapeRange } from "../components/PriceParts";
+import { PriceTape, STRIP_REACH, type TapeRange } from "../components/PriceParts";
 import { qs, useFilters } from "../filters";
 import { conditionLabel, faAmount, faCount, faMoney, faName, faPct, fullName } from "../format";
 import { Async } from "../ui";
@@ -53,6 +54,8 @@ interface Tape {
   condition: string;
   range: TapeRange & { count: number };
   prices: number[];
+  /** One real ad of this group, the most typically priced one with a photo. */
+  photo: { code: string; url: string } | null;
 }
 
 interface Trend {
@@ -95,6 +98,20 @@ function Answer({ tape }: { tape: Tape }) {
   );
 }
 
+/** A real car from the group on the tape. Without a photo it leaves no gap. */
+function AskPhoto({ tape }: { tape: Tape }) {
+  const [failed, setFailed] = useState<string>();
+  const { photo, model } = tape;
+  if (!photo || failed === photo.url) return null;
+  return (
+    <Link className="ask-photo" to={`/listing/${photo.code}`}>
+      <img src={photo.url} alt={fullName(model.brand, model.name)} fetchPriority="high"
+        onError={() => setFailed(photo.url)} />
+      <span>یکی از همین آگهی‌ها</span>
+    </Link>
+  );
+}
+
 function PriceQuestion({ popular, popularError }: { popular: ModelRow[]; popularError: unknown }) {
   const filters = useFilters();
   const chosen = filters.get("model");
@@ -107,34 +124,38 @@ function PriceQuestion({ popular, popularError }: { popular: ModelRow[]; popular
   });
   // Without a chosen car the tape waits for the popular list, and fails with it.
   const error = tape.error ?? (id == null ? popularError : null);
+  const data = tape.data;
+  const shown = data?.available ? data : undefined;
+  const waiting = !data && !error;
   return (
     <section className="ask" aria-busy={tape.isPlaceholderData || undefined}>
-      <h1>این خودرو چند می‌ارزد؟</h1>
-      <div className="ask-search">
-        <ModelCombobox
-          value={chosen}
-          onSelect={(model) => filters.set({ model: model?.id })}
-          placeholder="نام خودرو را بنویسید، مثلاً دنا"
-        />
-        <Link to="/price?mode=budget">با بودجه‌ی من</Link>
+      <div className="ask-hero bleed">
+        <div>
+          <h1>این خودرو چند می‌ارزد؟</h1>
+          <div className="ask-search">
+            <ModelCombobox
+              value={chosen}
+              onSelect={(model) => filters.set({ model: model?.id })}
+              placeholder="نام خودرو را بنویسید، مثلاً دنا"
+            />
+            <Link to="/price?mode=budget">با بودجه‌ی من</Link>
+          </div>
+          <nav className="chips" aria-label="خودروهای پرآگهی">
+            {popular.slice(0, CHIPS).map((m) => (
+              <Link key={m.id} to={`/?model=${m.id}`} aria-current={String(m.id) === String(id) || undefined}>
+                {fullName(m.brand_name, m.name_fa)}
+              </Link>
+            ))}
+          </nav>
+          <div className="ask-answer">
+            <Async query={{ data, error, isLoading: waiting }}>
+              {(found) => <Answer tape={found} />}
+            </Async>
+          </div>
+        </div>
+        {waiting ? <div className="ask-photo" /> : shown && <AskPhoto tape={shown} />}
       </div>
-      <nav className="chips" aria-label="خودروهای پرآگهی">
-        {popular.slice(0, CHIPS).map((m) => (
-          <Link key={m.id} to={`/?model=${m.id}`} aria-current={String(m.id) === String(id) || undefined}>
-            {fullName(m.brand_name, m.name_fa)}
-          </Link>
-        ))}
-      </nav>
-      <div className="ask-answer">
-        <Async query={{ data: tape.data, error, isLoading: !tape.data && !error }}>
-          {(data) => (
-            <>
-              <Answer tape={data} />
-              <PriceTape prices={data.prices} range={data.range} />
-            </>
-          )}
-        </Async>
-      </div>
+      {waiting ? <div className="tape-wait" /> : shown && <PriceTape prices={shown.prices} range={shown.range} />}
     </section>
   );
 }
@@ -156,17 +177,21 @@ function BelowUsual() {
   return (
     <section>
       <div className="section-head">
-        <div>
-          <h2>{deals.data?.count ? `${faCount(deals.data.count)} خودرو` : "خودروهای"} پایین‌تر از قیمت معمول</h2>
-          <p className="soft">خط وسط قیمت معمول است؛ راست ارزان‌تر، چپ گران‌تر.</p>
-        </div>
+        <h2>{deals.data?.count ? `${faCount(deals.data.count)} خودرو` : "خودروهای"} پایین‌تر از قیمت معمول</h2>
         <Link to={quiet ? "/cars?deals=1&band=all" : "/cars?deals=1"}>همه‌ی ارزان‌ترها</Link>
       </div>
       <Async query={deals} shape="cards">
         {(board) => {
           const rows = shortlist(board.results ?? []);
           return rows.length
-            ? <div className="pic-cards">{rows.map((deal) => <PictureCard key={deal.code} deal={deal} />)}</div>
+            ? (
+              <>
+                <div className="pic-cards">{rows.map((deal) => <PictureCard key={deal.code} deal={deal} />)}</div>
+                <p className="soft strip-scale">
+                  خط زیر هر قیمت: راست {faPct(STRIP_REACH)} ارزان‌تر، چپ {faPct(STRIP_REACH)} گران‌تر از قیمت معمول
+                </p>
+              </>
+            )
             : <div className="state">امروز آگهی‌ای به این حد نرسیده است.</div>;
         }}
       </Async>
@@ -221,7 +246,7 @@ function Trends({ models }: { models: ModelRow[] }) {
   // Our history is younger than a year, so the heading names its real start.
   const starts = trends.map((t) => t.data?.window.first_date).filter((d): d is string => Boolean(d)).sort();
   return (
-    <section>
+    <section className="bleed">
       <div className="section-head">
         <h2>{starts[0] ? `قیمت‌ها از ${faDay(starts[0], { month: "long" })} تا امروز` : "قیمت‌ها تا امروز"}</h2>
       </div>
@@ -238,7 +263,7 @@ function Trends({ models }: { models: ModelRow[] }) {
 
 function AccountPitch() {
   return (
-    <section className="pitch">
+    <section className="pitch bleed">
       <div>
         <h2>دیدن آزاد است، ذخیره حساب می‌خواهد</h2>
         <p className="soft">با حساب، خودرو را نگه می‌دارید و از تغییر قیمتش خبر می‌گیرید.</p>

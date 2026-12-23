@@ -2517,6 +2517,13 @@ def test_the_tape_shows_one_like_for_like_group(catalog, anonymous_client):
     assert body["range"]["count"] == 8
     assert body["range"]["confidence"] == "normal"
     assert body["range"]["p25"] <= body["range"]["median"] <= body["range"]["p75"]
+    assert body["photo"] is None
+
+    # The photo is of a car in this group, never of the new one.
+    cache.clear()
+    Ad.objects.filter(code__in=["ad1", "new0"]).update(
+        primary_image_url=_SMALL, image_urls=list(_LARGE))
+    assert anonymous_client.get(url).json()["photo"] == {"code": "ad1", "url": "/api/img/ad1/0/"}
 
 
 @pytest.mark.django_db

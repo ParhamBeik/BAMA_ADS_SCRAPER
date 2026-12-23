@@ -77,6 +77,8 @@ const PUBLIC = [
   ...LABELS.map((bg) => ["p-on-label", bg, 4.5]),
   ["tape-ink", "tape", 7],
   ["p-bg", "p-ink", 7],
+  ["p-on-deep", "p-deep", 7],
+  ["p-deep-soft", "p-deep", 4.5],
 ];
 const PAIRS = [
   ...TEXT_ON_SURFACE,

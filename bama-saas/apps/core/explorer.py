@@ -11,6 +11,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from apps.core.coverage import coverage_state
+from apps.core.images import ad_image_paths
 from apps.core.models import Ad, Model
 from apps.core.pricing import (
     MIN_PEERS,
@@ -28,6 +29,7 @@ from apps.core.quality import (
     without_cohort_outliers,
 )
 
+PHOTO_TRIES = 8
 RANGE_KEYS = ("count", "p10", "p25", "median", "p75", "p90", "width_pct", "wide", "clusters",
               "old_price_pct", "old_price_days")
 
@@ -139,20 +141,31 @@ def model_exploration(model_id: int, *, variant_id: int | None = None,
     }
 
 
-def _like_for_like(where: Q) -> dict[tuple, list[int]]:
-    """Asking prices by peer group: model, trim, year, condition and plate.
+def _like_for_like(where: Q) -> dict[tuple, list[tuple[int, str]]]:
+    """Asking prices and their ad codes by peer group: model, trim, year, condition and plate.
 
     The same key and population as ``pricing.strict_peers``, read in one query
     for many groups at once.
     """
-    groups: dict[tuple, list[int]] = defaultdict(list)
-    for m, v, y, price, km, body, text in (
+    groups: dict[tuple, list[tuple[int, str]]] = defaultdict(list)
+    for m, v, y, price, code, km, body, text in (
             without_cohort_outliers(scorable_rows()).filter(where)
             .exclude(variant_id=None).exclude(year_jalali=None)
             .values_list("model_id", "variant_id", "year_jalali", "current_price",
-                         "mileage", "body_status", "description")):
-        groups[(m, v, y, peer_band(body, km), plate_class(text))].append(price)
+                         "code", "mileage", "body_status", "description")):
+        groups[(m, v, y, peer_band(body, km), plate_class(text))].append((price, code))
     return groups
+
+
+def _photo(ads: list[tuple[int, str]], median: float) -> dict | None:
+    """A photo of the group's most typically priced ad that has one."""
+    typical = [code for _, code in sorted(ads, key=lambda a: abs(a[0] - median))[:PHOTO_TRIES]]
+    rows = Ad.objects.in_bulk(typical)
+    for code in typical:
+        thumb, gallery = ad_image_paths(rows[code])
+        if thumb:
+            return {"code": code, "url": gallery[0] if gallery else thumb}
+    return None
 
 
 def model_tape(model_id: int) -> dict:
@@ -164,9 +177,12 @@ def model_tape(model_id: int) -> dict:
     """
     model = Model.objects.select_related("brand").get(pk=model_id)
     name = {"id": model.pk, "name": model.name_fa, "brand": model.brand.name_fa}
-    groups = {k: (prices, price_range(prices, year_jalali=k[2]))
-              for k, prices in _like_for_like(Q(model_id=model_id)).items()
-              if k[3] and not k[4]}
+    ads = _like_for_like(Q(model_id=model_id))
+    groups = {}
+    for key, rows in ads.items():
+        if key[3] and not key[4]:
+            prices = [price for price, _ in rows]
+            groups[key] = prices, price_range(prices, year_jalali=key[2])
     if not groups:
         return {"available": False, "reason": "insufficient_listings", "model": name}
 
@@ -176,6 +192,7 @@ def model_tape(model_id: int) -> dict:
 
     best = max(groups, key=rank)
     prices, found = groups[best]
+    median = statistics.median(prices)
     return {
         "available": True,
         "model": name,
@@ -183,9 +200,10 @@ def model_tape(model_id: int) -> dict:
         "year": best[2],
         "condition": best[3],
         "range": {**found, "p25": int(percentile(prices, 25)),
-                  "median": int(statistics.median(prices)),
+                  "median": int(median),
                   "p75": int(percentile(prices, 75))},
         "prices": sorted(prices),
+        "photo": _photo(ads[best], median),
     }
 
 
@@ -200,9 +218,9 @@ def usual_prices(ads: Iterable[Ad]) -> dict[str, dict]:
     groups = _like_for_like(where)
     out = {}
     for ad in ads:
-        prices = groups.get((ad.model_id, ad.variant_id, ad.year_jalali,
+        prices = [price for price, _ in groups.get((ad.model_id, ad.variant_id, ad.year_jalali,
                              peer_band(ad.body_status, ad.mileage),
-                             plate_class(ad.description)))
+                             plate_class(ad.description)), ())]
         if prices:
             out[ad.pk] = {
                 "p25": int(percentile(prices, 25)), "p75": int(percentile(prices, 75)),

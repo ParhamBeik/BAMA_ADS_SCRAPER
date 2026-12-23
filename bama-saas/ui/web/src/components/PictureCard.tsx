@@ -34,15 +34,17 @@ export function PictureCard({ deal }: { deal: Deal }) {
           : <span>{title}</span>}
         <ListingActions code={deal.code} compact name={deal.title} />
       </div>
-      <h3><Link to={`/listing/${deal.code}`}>{title}</Link></h3>
-      <p>{[faName(trimNote(deal.title, deal.variant_name)), faName(deal.year)].filter(Boolean).join("، ")}</p>
-      {deal.price != null && <PricePlate price={deal.price} label={label} />}
-      {deal.price != null && deal.peer_median ? (
-        <PriceStrip price={deal.price} usual={deal.peer_median} band={deal.usual} label={label} />
-      ) : null}
-      {/* The seller's own explanation for a low price has to be on the card. */}
-      {deal.condition_flagged && <p className="pic-warn">توجه: {conditionTag(deal)}</p>}
-      <p>{facts}</p>
+      <div className="pic-body">
+        <h3><Link to={`/listing/${deal.code}`}>{title}</Link></h3>
+        <p>{[faName(trimNote(deal.title, deal.variant_name)), faName(deal.year)].filter(Boolean).join("، ")}</p>
+        {deal.price != null && <PricePlate price={deal.price} label={label} />}
+        {deal.price != null && deal.peer_median ? (
+          <PriceStrip price={deal.price} usual={deal.peer_median} band={deal.usual} label={label} />
+        ) : null}
+        {/* The seller's own explanation for a low price has to be on the card. */}
+        {deal.condition_flagged && <p className="pic-warn">توجه: {conditionTag(deal)}</p>}
+        <p>{facts}</p>
+      </div>
     </article>
   );
 }
