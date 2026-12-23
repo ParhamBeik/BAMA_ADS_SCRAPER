@@ -1,14 +1,17 @@
 /**
- * Account: change password, and sign out every device.
+ * Account: sign out here or everywhere, the phone number, and the password.
  *
  * A locked-out reader uses /reset-password, which is off until the server has
  * mail settings; until then an operator sets a password in Django admin.
  */
 import { useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
-import { useAuth } from "../auth";
+import { useAuth, type AuthUser } from "../auth";
 import { ApiError, api } from "../api";
-import { Card, HowWeKnow } from "../ui";
+import { faName } from "../format";
+import { phoneErrorText } from "../phone";
+import { Card, HowWeKnow, humanError } from "../ui";
+import { PhoneCode, type CodeSent } from "@/components/PhoneCode";
 import {
   FormError,
   PasswordField,
@@ -39,7 +42,7 @@ function humanPasswordError(err: unknown): string {
 }
 
 export function Account() {
-  const { user, logout } = useAuth();
+  const { user, logout, phoneEnabled } = useAuth();
   const navigate = useNavigate();
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
@@ -52,6 +55,7 @@ export function Account() {
   const [submitting, setSubmitting] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [killing, setKilling] = useState(false);
+  const [killError, setKillError] = useState<string | null>(null);
 
   const checks = passwordChecks(next);
   const matches = Boolean(next) && next === confirm;
@@ -95,32 +99,49 @@ export function Account() {
 
   async function killSessions() {
     setKilling(true);
+    setKillError(null);
     try {
       await api.post("/api/auth/logout-everywhere/");
+    } catch (err) {
+      // The other devices are still signed in, so this one must not look as if
+      // the job was done.
+      setKillError(humanError(err));
+      return;
     } finally {
       setKilling(false);
-      setConfirmOpen(false);
-      await logout();
-      navigate("/login", { replace: true });
     }
+    setConfirmOpen(false);
+    await logout();
+    navigate("/login", { replace: true });
+  }
+
+  async function signOut() {
+    navigate("/");  // first, or this private page would ask the reader to sign in again
+    await logout();
   }
 
   return (
     <div className="grid cols-2">
       <Card title="نشست‌ها">
         <p className="stat-sub" dir="rtl">
-          وارد شده با <span dir="ltr" className="font-mono">{user?.email}</span>
+          وارد شده با <span dir="ltr" className="font-mono">{user?.email || faName(user?.phone)}</span>
         </p>
         <HowWeKnow label="این دکمه چه می‌کند؟"><p>
           خروج از همه دستگاه‌ها نشست‌های دیگر را می‌بندد. این دستگاه هم خارج
           می‌شود و باید دوباره وارد شوید.
         </p></HowWeKnow>
-        <Button variant="outline" onClick={() => setConfirmOpen(true)}>
-          خروج از همه دستگاه‌ها
-        </Button>
+        <div className="account-actions">
+          <Button variant="outline" onClick={signOut}>خروج از این دستگاه</Button>
+          <Button variant="outline" onClick={() => setConfirmOpen(true)}>
+            خروج از همه دستگاه‌ها
+          </Button>
+        </div>
       </Card>
 
-      <Card title="گذرواژه">
+      {phoneEnabled && <PhoneCard />}
+
+      {/* An account made with a phone code has no password to change. */}
+      {user?.email && <Card title="گذرواژه">
         <form className="auth-form" onSubmit={onSubmit} noValidate>
           <FormError message={error} />
           {saved && (
@@ -163,11 +184,11 @@ export function Account() {
           {confirm && !matches && (
             <small className="down auth-inline-hint">گذرواژه‌ها یکسان نیستند</small>
           )}
-          <Button type="submit" disabled={!ready || submitting}>
+          <Button type="submit" className="min-h-11" disabled={!ready || submitting}>
             {submitting ? "در حال ذخیره…" : "تغییر گذرواژه"}
           </Button>
         </form>
-      </Card>
+      </Card>}
 
       <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
         <DialogContent>
@@ -177,7 +198,8 @@ export function Account() {
               هر نشست باز — از جمله همین صفحه — بسته می‌شود.
             </DialogDescription>
           </DialogHeader>
-          <DialogFooter>
+          <FormError message={killError} />
+          <DialogFooter className="account-actions">
             <Button variant="ghost" onClick={() => setConfirmOpen(false)}>انصراف</Button>
             <Button variant="destructive" onClick={killSessions} disabled={killing}>
               {killing ? "در حال خروج…" : "خروج از همه"}
@@ -186,5 +208,84 @@ export function Account() {
         </DialogContent>
       </Dialog>
     </div>
+  );
+}
+
+/** The number that opens this account: add one, or take it off. Both ask for the password. */
+function PhoneCard() {
+  const { user, setUser } = useAuth();
+  const [password, setPassword] = useState("");
+  const [show, setShow] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const number = faName(user?.phone);
+  if (!user?.email) {
+    return (
+      <Card title="شماره موبایل">
+        <p className="phone-note">
+          با شماره <span dir="ltr">{number}</span> وارد می‌شوید. این شماره تنها راه ورود به حساب
+          است، پس نمی‌توان آن را برداشت.
+        </p>
+      </Card>
+    );
+  }
+
+  const field = (
+    <PasswordField
+      id="phone-password" label="گذرواژه حساب" value={password}
+      onChange={(value) => { setError(null); setPassword(value); }}
+      show={show} onToggle={() => setShow((v) => !v)}
+      autoComplete="current-password" placeholder="گذرواژه حساب"
+    />
+  );
+
+  function saved(account: AuthUser) {
+    setPassword("");
+    setUser(account);
+  }
+
+  async function remove(event: FormEvent) {
+    event.preventDefault();
+    if (!password || busy) return;
+    setError(null);
+    setBusy(true);
+    try {
+      saved(await api.del<AuthUser>("/api/auth/phone/link/", { password }));
+    } catch (err) {
+      setError(phoneErrorText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (user.phone) {
+    return (
+      <Card title="شماره موبایل">
+        <form className="auth-form" onSubmit={remove} noValidate>
+          <FormError message={error} />
+          <p className="phone-note" role="status">
+            شماره <span dir="ltr">{number}</span> روی این حساب است و با کد پیامکی هم وارد می‌شوید.
+          </p>
+          {field}
+          <Button type="submit" variant="outline" className="min-h-11" disabled={!password || busy}>
+            {busy ? "کمی صبر کنید…" : "برداشتن شماره"}
+          </Button>
+        </form>
+      </Card>
+    );
+  }
+  return (
+    <Card title="شماره موبایل">
+      <p className="phone-note">شماره‌ای اضافه کنید تا با کد پیامکی هم وارد شوید.</p>
+      <PhoneCode
+        id="link-phone" action="ثبت شماره" ready={Boolean(password)}
+        send={(phone) => api.post<CodeSent>("/api/auth/phone/link/code/", { phone, password })}
+        check={async (phone, code) =>
+          saved(await api.post<AuthUser>("/api/auth/phone/link/", { phone, sms_code: code }))}
+      >
+        {field}
+      </PhoneCode>
+    </Card>
   );
 }

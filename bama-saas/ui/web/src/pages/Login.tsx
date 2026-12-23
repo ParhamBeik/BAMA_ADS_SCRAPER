@@ -3,10 +3,12 @@ import { ArrowRight } from "lucide-react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../auth";
 import { currentIntent } from "../intent";
+import { PhoneEntry } from "@/components/PhoneCode";
 import { AuthLayout, EMAIL_RE, EmailField, FormError, PasswordField } from "@/components/AuthLayout";
 
 export function Login() {
-  const { login } = useAuth();
+  const { login, phoneEnabled } = useAuth();
+  const [byEmail, setByEmail] = useState(false);
   const [email, setEmail] = useState("");
   const [emailTouched, setEmailTouched] = useState(false);
   const [password, setPassword] = useState("");
@@ -46,6 +48,8 @@ export function Login() {
     }
   }
 
+  const usePhone = phoneEnabled && !byEmail;
+
   return (
     <AuthLayout
       eyebrow="خوش آمدید"
@@ -57,6 +61,7 @@ export function Login() {
         </>
       }
     >
+      {usePhone ? <PhoneEntry action="ورود" onEmail={() => setByEmail(true)} /> : (
       <form className="auth-form" onSubmit={onSubmit} noValidate>
         <FormError message={error} />
 
@@ -89,7 +94,13 @@ export function Login() {
           {submitting ? "در حال ورود…" : "ورود"}
           {!submitting && <ArrowRight size={17} />}
         </button>
+        {phoneEnabled && (
+          <button type="button" className="auth-other" onClick={() => setByEmail(false)}>
+            ورود با کد پیامکی
+          </button>
+        )}
       </form>
+      )}
     </AuthLayout>
   );
 }

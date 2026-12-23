@@ -14,6 +14,7 @@ import { scopeKey } from "./components/FollowButton";
 import { qs } from "./filters";
 import { ApiError } from "./api";
 import { humanError } from "./ui";
+import { isMobile, onlyDigits, phoneErrorText, showPhone } from "./phone";
 import { mileageLabel } from "./components/FilterPanel";
 import { dealLabel } from "./components/PictureCard";
 import { tapeLayout, type TapeRange } from "./components/PriceParts";
@@ -319,5 +320,32 @@ describe("tapeLayout", () => {
     expect(t.dots).toHaveLength(9);
     expect(t.ticks.length).toBeGreaterThan(1);
     expect(t.dots.every((d) => Number.isFinite(d.x) && Number.isFinite(d.bottom))).toBe(true);
+  });
+});
+
+describe("phone numbers and codes", () => {
+  it("accepts every way people write a mobile number, and nothing else", () => {
+    for (const text of ["09121234567", "9121234567", "+98 912 123 4567", "00989121234567",
+                        "0912-123-4567", "۰۹۱۲۱۲۳۴۵۶۷", "٠٩١٢١٢٣٤٥٦٧"]) {
+      expect(isMobile(text), text).toBe(true);
+    }
+    for (const text of ["", "0912123456", "02112345678", "+14155550100", "abc"]) {
+      expect(isMobile(text), text).toBe(false);
+    }
+  });
+
+  it("finds the code in a pasted message", () => {
+    expect(onlyDigits("کد شما: ۱۲۳۴۵۶")).toBe("123456");
+  });
+
+  it("shows a number in Persian digits, held left to right", () => {
+    expect(showPhone("+989121234567")).toBe("\u2066۰۹۱۲ ۱۲۳ ۴۵۶۷\u2069");
+  });
+
+  it("shows the server's sentence for a refusal, and never an English one", () => {
+    expect(phoneErrorText(new ApiError(400, "کد درست نیست.", { reason: "code_wrong" })))
+      .toBe("کد درست نیست.");
+    expect(phoneErrorText(new ApiError(429, "Request was throttled."))).toMatch(/^از این اتصال/);
+    expect(phoneErrorText(new ApiError(404, "Phone sign-in is not switched on."))).toMatch(/^ورود/);
   });
 });

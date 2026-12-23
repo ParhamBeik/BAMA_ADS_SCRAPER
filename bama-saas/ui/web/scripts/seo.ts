@@ -42,7 +42,8 @@ export function sitemapXml(siteUrl: string): string {
  *
  * Only the methodology page is offered to search engines. The front page, cars
  * and prices are open to visitors now, but inviting crawlers onto tens of
- * thousands of listings is its own decision and has not been made.
+ * thousands of listings is its own decision and has not been made. The terms and
+ * privacy pages are drafts, so they stay out until their text is settled.
  */
 export function robotsTxt(siteUrl: string): string {
   return `User-agent: *
@@ -62,6 +63,8 @@ Disallow: /saved
 Disallow: /alerts
 Disallow: /budget
 Disallow: /control
+Disallow: /terms
+Disallow: /privacy
 Disallow: /api/
 
 Sitemap: ${siteUrl}/sitemap.xml
