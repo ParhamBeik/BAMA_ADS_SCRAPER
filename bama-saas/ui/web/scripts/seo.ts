@@ -40,15 +40,13 @@ export function sitemapXml(siteUrl: string): string {
 /**
  * The crawl policy, with the sitemap on the same host as everything else.
  *
- * The `Allow`/`Disallow` split mirrors `AuthRoutes` in App.tsx: the methodology
- * page renders for a signed-out reader, and every other path — `/` included —
- * redirects to a login form that is not worth indexing.
+ * Only the methodology page is offered to search engines. The front page, cars
+ * and prices are open to visitors now, but inviting crawlers onto tens of
+ * thousands of listings is its own decision and has not been made.
  */
 export function robotsTxt(siteUrl: string): string {
   return `User-agent: *
 Allow: /methodology
-# The only route that renders without a session; see App.tsx AuthRoutes.
-# Everything else needs one, so crawling it only produces login pages.
 Disallow: /$
 Disallow: /price
 Disallow: /cars

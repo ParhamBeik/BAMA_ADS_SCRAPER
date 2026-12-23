@@ -141,11 +141,12 @@ def models_view(request):
     that has no bearing on whether a model card is true and that used to sit
     behind a session.
     """
-    return envelope(cached("ml:models", MODELS_CACHE_SECONDS, _models_payload),
+    return envelope(request, cached("ml:models", MODELS_CACHE_SECONDS, _models_payload),
                     coverage=False)
 
 
 @api_view(["GET"])
+@permission_classes([AllowAny])
 def prediction_view(request, code: str):
     """One listing's learned estimate, its band, and what moved it."""
     payload = inference.prediction_for(code)
@@ -153,13 +154,13 @@ def prediction_view(request, code: str):
         # Three different causes, one answer, because the reader's next action
         # is the same in all of them: nothing to show. The distinction is in
         # `models_view`, where it belongs.
-        return envelope({
+        return envelope(request, {
             "available": False,
             "reason": "ml_unavailable" if not registry.ML_AVAILABLE
             else "not_scored" if registry.active(MLModel.Name.PRICE)
             else "no_active_model",
         })
-    return envelope({"available": True, **payload})
+    return envelope(request, {"available": True, **payload})
 
 
 @api_view(["GET"])
@@ -174,7 +175,7 @@ def review_queue_view(request):
     clearest cases are the ones a human sees first.
     """
     if not registry.ML_AVAILABLE:
-        return envelope({"available": False, "reason": "ml_unavailable",
+        return envelope(request, {"available": False, "reason": "ml_unavailable",
                          "detail": registry.ML_UNAVAILABLE_REASON, "count": 0,
                          "results": []})
     # Already-settled cases drop out. A queue that re-presents a case somebody
@@ -190,7 +191,7 @@ def review_queue_view(request):
                         "suspected_model__brand")
         .order_by("-suspected_model_prob")[:REVIEW_LIMIT]
     )
-    return envelope({
+    return envelope(request, {
         "available": True,
         "count": pending.count(),
         "settled": settled.count(),
@@ -218,7 +219,7 @@ def review_queue_view(request):
 @permission_classes([IsAdminUser])
 def monitoring_view(request):
     """Input drift, prediction drift, and the registry — for the Control page."""
-    return envelope(monitoring.report())
+    return envelope(request, monitoring.report())
 
 
 @api_view(["POST"])

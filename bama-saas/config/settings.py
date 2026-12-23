@@ -25,7 +25,6 @@ SECRET_KEY = os.environ.get("SECRET_KEY", DEV_SECRET_KEY)
 if not DEBUG and SECRET_KEY == DEV_SECRET_KEY:
     from django.core.exceptions import ImproperlyConfigured
     raise ImproperlyConfigured("SECRET_KEY must be set when DJANGO_DEBUG is off")
-API_PUBLIC_READS = os.environ.get("API_PUBLIC_READS") == "1"
 ALLOWED_HOSTS = ["*"] if DEBUG else env_list("ALLOWED_HOSTS")
 
 INSTALLED_APPS = [
@@ -177,10 +176,10 @@ REST_FRAMEWORK = {
         "rest_framework.authentication.SessionAuthentication",
         "rest_framework_simplejwt.authentication.JWTAuthentication",
     ),
-    "DEFAULT_PERMISSION_CLASSES": (
-        "rest_framework.permissions.AllowAny" if API_PUBLIC_READS
-        else "rest_framework.permissions.IsAuthenticated",
-    ),
+    # Closed unless a view says otherwise. Anyone may browse cars, prices and
+    # trends, and each of those views declares `AllowAny` itself, so a new
+    # endpoint that forgets to choose needs an account instead of leaking.
+    "DEFAULT_PERMISSION_CLASSES": ("rest_framework.permissions.IsAuthenticated",),
     "DEFAULT_FILTER_BACKENDS": (
         "django_filters.rest_framework.DjangoFilterBackend",
         "rest_framework.filters.OrderingFilter",

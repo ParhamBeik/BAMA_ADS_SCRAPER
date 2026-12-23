@@ -83,7 +83,12 @@ def _coverage() -> dict:
     return cached(_COVERAGE_CACHE_KEY, ttl, _compute_coverage)
 
 
-def envelope(payload: dict, *, coverage: dict | Literal[False] | None = None,
+# Operator facts inside the coverage block. A visitor gets the half that says how
+# far to trust a number, not whether the source is refusing our crawler.
+_MEMBERS_ONLY_COVERAGE = frozenset({"source_blocked", "removal_detection_paused"})
+
+
+def envelope(request, payload: dict, *, coverage: dict | Literal[False] | None = None,
              **extra) -> Response:
     """Wrap an answer with everything needed to judge it.
 
@@ -91,20 +96,23 @@ def envelope(payload: dict, *, coverage: dict | Literal[False] | None = None,
     the answer it qualifies — see `cached_answer`. Uncached endpoints read it
     fresh, which for them is the same thing.
 
-    `coverage=False` drops the block entirely, and there are two reasons an
-    answer wants that. It is operational state — whether the source is refusing
-    us right now, how many hours since the last sweep — which qualifies a market
-    number and is nobody's business on an endpoint that serves anonymous
-    readers. And on an answer that is not about listing data at all, the block
-    is not merely private but wrong: a model card is no more or less true
-    because the crawl is behind.
+    A signed-out visitor gets the block without `_MEMBERS_ONLY_COVERAGE`. That
+    happens here, after the shared cache was read, so no cached entry ever
+    depends on who asked for it first.
+
+    `coverage=False` drops the block entirely, for an answer that is not about
+    listing data at all: a model card is no more or less true because the crawl
+    is behind.
     """
     # A cached answer carries the moment it was computed (`cached_answer`), so
     # a warm hit does not claim its counts were taken just now.
     body = {**payload, "as_of": payload.get("as_of") or timezone.now(),
             "methodology_version": METHODOLOGY_VERSION, **extra}
     if coverage is not False:
-        body["coverage"] = coverage if coverage is not None else _coverage()
+        shown = coverage if coverage is not None else _coverage()
+        if not request.user.is_authenticated:
+            shown = {k: v for k, v in shown.items() if k not in _MEMBERS_ONLY_COVERAGE}
+        body["coverage"] = shown
     return Response(body)
 
 

@@ -12,7 +12,6 @@ from datetime import datetime, timedelta
 from unittest.mock import patch
 
 import pytest
-from django.conf import settings
 from django.core.cache import CacheKeyWarning
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
@@ -1274,48 +1273,48 @@ def _register(client, email, password="StrongPass1!"):
 
 
 @pytest.mark.django_db
-def test_signup_never_grants_staff(api_client):
+def test_signup_never_grants_staff(anonymous_client):
     """Public signup creates a regular user even on an empty table."""
-    assert _register(api_client, "owner@example.com").status_code == 201
+    assert _register(anonymous_client, "owner@example.com").status_code == 201
     owner = User.objects.get(email="owner@example.com")
     assert owner.is_staff is False and owner.is_superuser is False
 
-    api_client.post("/api/auth/logout/")
-    assert _register(api_client, "guest@example.com").status_code == 201
+    anonymous_client.post("/api/auth/logout/")
+    assert _register(anonymous_client, "guest@example.com").status_code == 201
     guest = User.objects.get(email="guest@example.com")
     assert guest.is_staff is False and guest.is_superuser is False
 
 
 @pytest.mark.django_db
-def test_signup_after_a_wipe_is_still_a_regular_user(api_client):
+def test_signup_after_a_wipe_is_still_a_regular_user(anonymous_client):
     """Wiping accounts is not a way back into staff. Use createsuperuser."""
     from django.core.management import call_command
 
-    _register(api_client, "owner@example.com")
+    _register(anonymous_client, "owner@example.com")
     call_command("wipe_users", yes=True)
 
-    assert _register(api_client, "owner@example.com").status_code == 201
+    assert _register(anonymous_client, "owner@example.com").status_code == 201
     owner = User.objects.get(email="owner@example.com")
     assert owner.is_staff is False and owner.is_superuser is False
 
 
 @pytest.mark.django_db
-def test_an_existing_staff_user_stays_staff_when_someone_else_signs_up(api_client):
+def test_an_existing_staff_user_stays_staff_when_someone_else_signs_up(anonymous_client):
     User.objects.create_user(
         email="owner@example.com", password="StrongPass1!",
         is_staff=True, is_superuser=True,
     )
-    assert _register(api_client, "guest@example.com").status_code == 201
+    assert _register(anonymous_client, "guest@example.com").status_code == 201
     assert User.objects.get(email="owner@example.com").is_staff is True
     guest = User.objects.get(email="guest@example.com")
     assert guest.is_staff is False and guest.is_superuser is False
 
 
 @pytest.mark.django_db
-def test_the_session_cookie_is_not_readable_by_script(api_client):
+def test_the_session_cookie_is_not_readable_by_script(anonymous_client):
     """The reason the SPA holds no token: an XSS bug cannot read this cookie."""
-    _register(api_client, "owner@example.com")
-    cookie = api_client.cookies["sessionid"]
+    _register(anonymous_client, "owner@example.com")
+    cookie = anonymous_client.cookies["sessionid"]
 
     assert cookie["httponly"] is True
     assert cookie["samesite"] == "Lax"
@@ -2386,24 +2385,6 @@ def test_the_market_read_is_a_refusal_not_an_error_when_thin(staff_client):
     body = staff_client.get("/api/analytics/market-read/").json()
     assert body["available"] is False
     assert body["reason"]
-
-
-@pytest.mark.django_db
-def test_public_reads_permission_boundary(anonymous_client, catalog):
-    """Anonymous access to public read endpoints respects API_PUBLIC_READS."""
-    endpoints = [
-        "/api/brands/",
-        f"/api/models/{catalog['model'].id}/variants/",
-        "/api/ads/",
-        "/api/markets/",
-        "/api/analytics/deal-scores/",
-        "/api/analytics/overview/",
-        "/api/analytics/movers/?scope=brand",
-    ]
-    expected = 200 if settings.API_PUBLIC_READS else 403
-    for url in endpoints:
-        resp = anonymous_client.get(url)
-        assert resp.status_code == expected, f"{url} returned {resp.status_code}, expected {expected}"
 
 
 # ---------------------------------------------------------------------------

@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { ArrowRight } from "lucide-react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../auth";
+import { currentIntent } from "../intent";
 import { AuthLayout, EMAIL_RE, EmailField, FormError, PasswordField } from "@/components/AuthLayout";
 
 export function Login() {
@@ -49,7 +50,7 @@ export function Login() {
     <AuthLayout
       eyebrow="خوش آمدید"
       heading="به حساب خود وارد شوید"
-      intro="از همان‌جا که رها کردید ادامه دهید: معامله‌ها، خودروهایی که دنبال می‌کنید و آگهی‌های ذخیره‌شده."
+      intro={currentIntent()?.reason ?? "از همان‌جا که رها کردید ادامه دهید: معامله‌ها، خودروهایی که دنبال می‌کنید و آگهی‌های ذخیره‌شده."}
       footer={
         <>
           تازه به بازار خودرو باما آمده‌اید؟ <Link to="/signup">حساب بسازید</Link>
