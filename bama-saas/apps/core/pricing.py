@@ -816,7 +816,9 @@ def price_clusters(prices: list[int]) -> dict | None:
         return None
     ordered = sorted(prices)
     mid = statistics.median(ordered)
-    inner = [p for p in ordered if percentile(ordered, 10) <= p <= percentile(ordered, 90)]
+    # Once, not per price: percentile() sorts, which took a minute market-wide.
+    low, high = percentile(ordered, 10), percentile(ordered, 90)
+    inner = [p for p in ordered if low <= p <= high]
     best = None
     for i in range(1, len(inner)):
         gap = inner[i] - inner[i - 1]

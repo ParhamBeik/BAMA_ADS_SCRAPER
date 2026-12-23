@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 from datetime import timezone as tz
 
 import pytest
+from django.db import DataError, IntegrityError
 from django.utils import timezone as djtz
 
 from apps.common.parsing import extract_ad, parse_publish_time
@@ -547,9 +548,12 @@ def test_an_unreviewed_pair_passes_through_and_waits_for_review(make_payload):
 # ---------------------------------------------------------------------------
 
 @pytest.mark.django_db
-def test_integrity_error_on_one_ad_does_not_lose_the_rest_of_the_page(
-    known_catalog, monkeypatch
-, make_payload):
+@pytest.mark.parametrize(("error", "rule"), [
+    (IntegrityError, "integrity_error"),
+    (DataError, "data_error"),
+])
+def test_an_ad_the_database_refuses_does_not_lose_the_rest_of_the_page(
+    known_catalog, monkeypatch, make_payload, error, rule):
     """The failure that ended whole sweeps in production.
 
     The fetcher ingests a page inside one transaction, so before per-ad
@@ -558,7 +562,7 @@ def test_integrity_error_on_one_ad_does_not_lose_the_rest_of_the_page(
     violation on ``description`` and an FK violation on
     ``AdObservation.version_id``.
     """
-    from django.db import IntegrityError, transaction
+    from django.db import transaction
 
     from apps.core.models import IngestReject
     from apps.jobs import ingest as ingest_mod
@@ -567,7 +571,7 @@ def test_integrity_error_on_one_ad_does_not_lose_the_rest_of_the_page(
 
     def explode_for_bad_ad(*args, **kwargs):
         if kwargs.get("ad") is not None and kwargs["ad"].code == "bad00002":
-            raise IntegrityError('null value in column "description"')
+            raise error('null value in column "description"')
         return real_get_or_create(*args, **kwargs)
 
     monkeypatch.setattr(
@@ -593,7 +597,7 @@ def test_integrity_error_on_one_ad_does_not_lose_the_rest_of_the_page(
     assert [r.rejected for r in results] == [False, True, False]
     assert set(Ad.objects.values_list("code", flat=True)) == {"good0001", "good0003"}
     assert IngestReject.objects.filter(
-        code="bad00002", rule="integrity_error"
+        code="bad00002", rule=rule
     ).exists(), "the bad payload must be quarantined, not silently dropped"
 
 

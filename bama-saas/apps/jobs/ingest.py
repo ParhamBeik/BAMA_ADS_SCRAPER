@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.serializers.json import DjangoJSONEncoder
-from django.db import IntegrityError, models, transaction
+from django.db import DataError, IntegrityError, models, transaction
 from django.utils.text import slugify
 
 from apps.common.parsing import (
@@ -429,7 +429,10 @@ def ingest_ad(extracted: dict, *, run: FetchRun, observed_at: datetime,
         with transaction.atomic():
             return _ingest_ad(extracted, run=run, observed_at=observed_at,
                               publish_at=publish_at, dealer=dealer, rank=rank)
-    except IntegrityError as exc:
+    except (IntegrityError, DataError) as exc:
+        # Both are about this ad's values. A lost or failing database raises
+        # OperationalError or InterfaceError, which must still fail the run.
+        rule = "data_error" if isinstance(exc, DataError) else "integrity_error"
         # The savepoint is gone, so anything cached from inside it is a lie —
         # including catalog rows (brand, model, variant, city, dealer) this ad
         # minted. Rollbacks are rare, so dropping the whole dimension cache is
@@ -437,11 +440,11 @@ def ingest_ad(extracted: dict, *, run: FetchRun, observed_at: datetime,
         forget_cached(code)
         reset_cache()
         IngestReject.objects.create(
-            code=code, rule="integrity_error", detail=str(exc)[:1000],
+            code=code, rule=rule, detail=str(exc)[:1000],
             raw_payload=pure_ad(extracted.get("raw_payload") or {}),
             fetch_run=run, observed_at=observed_at,
         )
-        return IngestResult(ad=None, rejected=True, flags=("integrity_error",))
+        return IngestResult(ad=None, rejected=True, flags=(rule,))
 
 
 def _ingest_ad(extracted, *, run, observed_at, publish_at, dealer=None, rank=None) -> IngestResult:
