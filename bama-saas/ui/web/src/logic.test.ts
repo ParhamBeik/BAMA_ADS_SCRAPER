@@ -17,8 +17,8 @@ import { humanError } from "./ui";
 import { isMobile, onlyDigits, phoneErrorText, showPhone } from "./phone";
 import { mileageLabel } from "./components/FilterPanel";
 import { dealLabel } from "./components/PictureCard";
-import { tapeLayout, type TapeRange } from "./components/PriceParts";
-import { carName, fa, faAmount, faCount, faMoney, faName, faPct, fullName, modelYear, parseAmount, parseBudget, pct, toman, tomanRange, trimNote, bothDates, faDateTime, tooLow } from "./format";
+import { gapWords, priceLabel, priceSteps, stepsHeading, stepsLayout, tapeLayout, type TapeRange } from "./components/PriceParts";
+import { carName, fa, faAmount, faCount, faMoney, faName, faPct, faRange, fullName, modelYear, parseAmount, parseBudget, pct, toman, tomanRange, trimNote, bothDates, faDateTime, tooLow } from "./format";
 import { modelFamilies } from "./components/ModelCombobox";
 
 it("shows the server's own Persian sentence for a limit, and never an English one", () => {
@@ -278,6 +278,8 @@ it("writes public numbers in Persian, leaving a Latin trim alone", () => {
   expect(faMoney(2_640_000_000)).toBe("۲٫۶۴ میلیارد");
   expect(faMoney(850_000_000)).toBe("۸۵۰ میلیون");
   expect(faAmount(3_000_000_000)).toBe("۳");
+  expect(faRange(1_470_000_000, 1_630_000_000)).toBe("۱٫۴۷ تا ۱٫۶۳ میلیارد");
+  expect(faRange(850_000_000, 1_720_000_000)).toBe("۸۵۰ میلیون تا ۱٫۷۲ میلیارد");
   expect(faCount(54_000)).toBe("۵۴٬۰۰۰");
   expect(faPct(-12.4)).toBe("۱۲٪");
   expect(faName("2.5 لیتر")).toBe("۲٫۵ لیتر");
@@ -314,12 +316,78 @@ describe("tapeLayout", () => {
     expect([t.from, t.to]).toEqual([range.low, range.high]);
   });
 
+  it("stretches to reach this car, and says when it is off the ruler", () => {
+    const near = tapeLayout([1_200e6], range, false, 800e6);
+    expect(near.needle?.off).toBe(false);
+    expect(near.needle?.x).toBeGreaterThan(0.5);
+    expect(near.shade.x).toBeGreaterThan(near.needle!.x);
+    // A down payment typed as a price must not squash the real ads into a corner.
+    const down = tapeLayout([1_200e6], range, false, 100e6);
+    expect(down.needle).toEqual({ x: 0.5, off: true });
+    expect(down.shade.width).toBeGreaterThan(10);
+    expect(tapeLayout([1_200e6], range, false, 9_000e6).needle).toEqual({ x: 99.5, off: true });
+    expect(tapeLayout([1_200e6], range, false).needle).toBeNull();
+  });
+
   it("survives every ad asking the same price", () => {
     const same = { ...range, low: 1e9, p25: 1e9, median: 1e9, p75: 1e9, high: 1e9 };
     const t = tapeLayout(Array(9).fill(1e9), same, false);
     expect(t.dots).toHaveLength(9);
     expect(t.ticks.length).toBeGreaterThan(1);
     expect(t.dots.every((d) => Number.isFinite(d.x) && Number.isFinite(d.bottom))).toBe(true);
+  });
+});
+
+it("gives a price the label it has earned", () => {
+  expect(priceLabel({ verdict: "below" })).toBe("good");
+  expect(priceLabel({ verdict: "inline" })).toBe("fair");
+  expect(priceLabel({ verdict: "above" })).toBe("high");
+  expect(priceLabel({ verdict: "below", deal: true })).toBe("best");
+  expect(priceLabel({ verdict: "unknown" })).toBeUndefined();
+  expect(priceLabel({ verdict: "below", deal: true, thin: true })).toBe("rare");
+  // A probable down payment is never called a good price.
+  expect(priceLabel({ verdict: "below", doubtful: true })).toBeUndefined();
+});
+
+it("says which way a gap goes", () => {
+  expect(gapWords(81e6, 100e6)).toBe("۱۹٪ زیر قیمت معمول");
+  expect(gapWords(107e6, 100e6)).toBe("۷٪ بالای قیمت معمول");
+  expect(gapWords(100.2e6, 100e6)).toBe("برابر قیمت معمول");
+});
+
+describe("price steps", () => {
+  const day = (n: number, price: number | null) =>
+    ({ observed_at: new Date(Date.UTC(2026, 9, n)).toISOString(), price });
+
+  it("keeps only real changes and names what happened", () => {
+    expect(priceSteps([])).toEqual([]);
+    const flat = priceSteps([day(1, 5e8), day(2, 0), day(3, null), day(4, 5e8)]);
+    expect(flat).toHaveLength(1);
+    expect(stepsHeading(flat)).toBe("قیمتش عوض نشده");
+    expect(stepsHeading(priceSteps([day(1, 5e8), day(2, 4e8), day(3, 3e8)]))).toBe("۲ بار ارزان‌تر شده");
+    expect(stepsHeading(priceSteps([day(1, 5e8), day(2, 6e8)]))).toBe("۱ بار گران‌تر شده");
+    expect(stepsHeading(priceSteps([day(1, 5e8), day(2, 4e8), day(3, 5e8)]))).toBe("۲ بار تغییر قیمت");
+  });
+
+  it("always labels the first and last price, and never crowds the rest", () => {
+    const steps = priceSteps([1, 2, 3, 4, 5, 6, 7, 8].map((n) => day(n, n * 1e8)));
+    const { line, labels } = stepsLayout(steps, Date.UTC(2026, 9, 9));
+    expect(labels[0]).toMatchObject({ price: 1e8, x: 0 });
+    expect(labels[1]).toMatchObject({ price: 8e8, x: 100 });
+    expect(labels.length).toBeLessThan(8);
+    expect(line[line.length - 1]).toEqual([100, 0]);
+  });
+
+  it("names the bottom of a dip, however late it came", () => {
+    const steps = priceSteps([day(1, 14e9), day(20, 12e9), day(22, 14e9)]);
+    const { labels } = stepsLayout(steps, Date.UTC(2026, 9, 28));
+    expect(labels.map((l) => l.price)).toEqual([14e9, 14e9, 12e9]);
+    expect(labels[2].under).toBe(true);
+  });
+
+  it("draws a change made this minute without dividing by zero", () => {
+    const steps = priceSteps([day(1, 5e8)]);
+    expect(stepsLayout(steps, steps[0].at).line.flat().every(Number.isFinite)).toBe(true);
   });
 });
 

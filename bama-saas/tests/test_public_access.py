@@ -18,7 +18,7 @@ from apps.core.models import Ad, Brand, Model
 OPEN = {
     # Cars, one car, prices and trends.
     "brand-list", "brand-detail", "ad-list", "ad-detail", "cities", "model-search",
-    "model-variants", "model-explore", "model-tape", "listing-thumb", "listing-image",
+    "model-variants", "model-explore", "model-tape", "ad-similar", "listing-thumb", "listing-image",
     "ad-price-history", "fair-price", "deal-scores", "deal-score-detail",
     "market-index", "market-overview-public", "movement", "market-read",
     "affordable", "liquidity", "depreciation", "models", "ad-prediction",

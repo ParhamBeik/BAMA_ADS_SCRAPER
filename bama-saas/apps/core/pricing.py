@@ -560,6 +560,14 @@ def price_range(prices: list[int], *, year_jalali: int, near_year: bool = False)
     }
 
 
+def price_tape(prices: list[int], found: dict) -> dict:
+    """What the pages' price tape draws: the asks themselves, and their range."""
+    return {"prices": sorted(prices),
+            "range": {**found, "p25": int(percentile(prices, 25)),
+                      "median": int(statistics.median(prices)),
+                      "p75": int(percentile(prices, 75))}}
+
+
 def price_ranges(ads: Iterable[Ad]) -> dict[str, dict]:
     """``{code: price_range}`` for ads whose group may be too thin to score.
 
@@ -602,7 +610,8 @@ def price_ranges(ads: Iterable[Ad]) -> dict[str, dict]:
         found = price_range([r["current_price"] for r in rows],
                             year_jalali=ad.year_jalali, near_year=near)
         if found:
-            out[ad.code] = {**found, "codes": [r["code"] for r in rows]}
+            out[ad.code] = {**found, "codes": [r["code"] for r in rows],
+                            "prices": [r["current_price"] for r in rows]}
     return out
 
 
@@ -616,7 +625,8 @@ def low_confidence_ranges(ads: Iterable[Ad]) -> dict[str, dict]:
               DealScoreCache.objects.filter(ad_id__in=[a.code for a in ads])
               .values_list("ad_id", "components")}
     found = {**stored, **price_ranges(a for a in ads if a.code not in stored)}
-    return {code: {k: v for k, v in r.items() if k != "codes"} for code, r in found.items()
+    return {code: {k: v for k, v in r.items() if k not in ("codes", "prices")}
+            for code, r in found.items()
             if r and r["confidence"] == "low"}
 
 
@@ -692,7 +702,7 @@ def fair_price(code: str) -> dict:
                 "min_peers": MIN_RANGE_PEERS, "basis": basis, "condition_band": band,
                 "plate": plate, "price_range": None,
             }
-        codes = wide.pop("codes")
+        codes, asks = wide.pop("codes"), wide.pop("prices")
         # A thin group still has a range, but too few cars for a fair value or a
         # verdict. The ads it came from are listed so "based on 5 ads" can be
         # checked rather than trusted.
@@ -705,7 +715,7 @@ def fair_price(code: str) -> dict:
             "position_pct": (position_pct(prices, ad.current_price)
                              if len(prices) >= MIN_RANGE_PEERS else None),
             "peers": codes if len(prices) < MIN_RANGE_PEERS else [c for *_, c in peers],
-            "plate": plate, "price_range": wide,
+            "plate": plate, "price_range": wide, "tape": price_tape(asks, wide),
         }
 
     # No condition haircut: every peer already shares this car's band, so the
@@ -742,6 +752,7 @@ def fair_price(code: str) -> dict:
         })
 
     prices = [p for p, *_ in peers]
+    asks = price_range(prices, year_jalali=ad.year_jalali)
     spread = dispersion(prices, baseline.base)
     gap_pct = (
         round((ad.current_price - adjusted.fair_value) / adjusted.fair_value * 100, 1)
@@ -790,7 +801,8 @@ def fair_price(code: str) -> dict:
         # want, and it needs no arithmetic from the reader.
         "position_pct": position_pct(prices, ad.current_price),
         "plate": plate,
-        "price_range": price_range(prices, year_jalali=ad.year_jalali),
+        "price_range": asks,
+        "tape": price_tape(prices, asks),
     }
 
 
