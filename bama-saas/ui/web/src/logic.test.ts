@@ -13,7 +13,9 @@ import { conditionTag, onePerSeller, verdictNote } from "./components/DealCard";
 import { scopeKey } from "./components/FollowButton";
 import { qs } from "./filters";
 import { mileageLabel } from "./components/FilterPanel";
-import { carName, fa, modelYear, parseAmount, parseBudget, pct, toman, tomanRange, trimNote, bothDates, faDateTime, tooLow } from "./format";
+import { dealLabel } from "./components/PictureCard";
+import { tapeLayout, type TapeRange } from "./components/PriceParts";
+import { carName, fa, faAmount, faCount, faMoney, faName, faPct, fullName, modelYear, parseAmount, parseBudget, pct, toman, tomanRange, trimNote, bothDates, faDateTime, tooLow } from "./format";
 import { modelFamilies } from "./components/ModelCombobox";
 
 it("parses Persian and Arabic-Indic budget input without dropping its digits", () => {
@@ -260,4 +262,52 @@ it("flags a price far under the range's cheap end", () => {
   expect(tooLow(1_150_000_000, 2_900_000_000)).toBe(true);
   expect(tooLow(2_500_000_000, 2_900_000_000)).toBe(false);
   expect(tooLow(null, 2_900_000_000)).toBe(false);
+});
+
+it("writes public numbers in Persian, leaving a Latin trim alone", () => {
+  expect(faMoney(2_640_000_000)).toBe("۲٫۶۴ میلیارد");
+  expect(faMoney(850_000_000)).toBe("۸۵۰ میلیون");
+  expect(faAmount(3_000_000_000)).toBe("۳");
+  expect(faCount(54_000)).toBe("۵۴٬۰۰۰");
+  expect(faPct(-12.4)).toBe("۱۲٪");
+  expect(faName("207 TU5")).toBe("۲۰۷ TU5\u200f");
+  expect(fullName("پژو", "پژو پارس")).toBe("پژو پارس");
+  expect(fullName("پژو", "206")).toBe("پژو ۲۰۶");
+});
+
+it("never calls a car a good buy on thin evidence", () => {
+  const usual = { p25: 1, p75: 2, confidence: "low" as const };
+  expect(dealLabel({ deal_status: "deal", usual })).toBe("rare");
+  expect(dealLabel({ deal_status: "deal", usual: null })).toBe("best");
+  expect(dealLabel({ deal_status: null })).toBeUndefined();
+});
+
+describe("tapeLayout", () => {
+  const range: TapeRange = {
+    low: 1_000e6, p25: 1_100e6, median: 1_200e6, p75: 1_300e6, high: 1_400e6,
+    confidence: "normal", reasons: [],
+  };
+
+  it("draws one dot per ad and counts the ones off the ruler", () => {
+    const t = tapeLayout([1_000e6, 1_200e6, 1_200e6, 1_400e6, 9_000e6], range, false);
+    expect(t.dots).toHaveLength(4);
+    expect(t.outside).toBe(1);
+    const cheap = Math.min(...t.dots.map((d) => d.x));
+    expect(cheap).toBeGreaterThan(0);
+    expect([t.from, t.to]).toEqual([range.p25, range.p75]);
+  });
+
+  it("shades the whole range when there is too little data", () => {
+    const t = tapeLayout([1_200e6], { ...range, confidence: "low" }, true);
+    expect(t.rare).toBe(true);
+    expect([t.from, t.to]).toEqual([range.low, range.high]);
+  });
+
+  it("survives every ad asking the same price", () => {
+    const same = { ...range, low: 1e9, p25: 1e9, median: 1e9, p75: 1e9, high: 1e9 };
+    const t = tapeLayout(Array(9).fill(1e9), same, false);
+    expect(t.dots).toHaveLength(9);
+    expect(t.ticks.length).toBeGreaterThan(1);
+    expect(t.dots.every((d) => Number.isFinite(d.x) && Number.isFinite(d.bottom))).toBe(true);
+  });
 });

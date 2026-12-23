@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 from unittest.mock import patch
 
 import pytest
-from django.core.cache import CacheKeyWarning
+from django.core.cache import CacheKeyWarning, cache
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.urls import resolve
@@ -2485,6 +2485,52 @@ def test_a_cars_price_page_is_computed_once_per_filter_set(catalog, api_client, 
     for km in (1234, 1234):
         assert api_client.get(f"{url}?mileage_min={km}").status_code == 200
     assert len(calls) == 4
+
+
+@pytest.mark.django_db
+def test_the_tape_shows_one_like_for_like_group(catalog, anonymous_client):
+    url = f"/api/models/{catalog['model'].pk}/tape/"
+    # No ad states its body condition, so nothing is comparable yet.
+    assert anonymous_client.get(url).json()["reason"] == "insufficient_listings"
+
+    cache.clear()
+    Ad.objects.filter(model=catalog["model"]).update(body_status="بدون رنگ")
+    # A bigger group of new cars must not speak for the used ones, and a
+    # free-zone plate is a different good at a different price.
+    for i in range(9):
+        Ad.objects.create(
+            code=f"new{i}", brand=catalog["brand"], model=catalog["model"],
+            variant=catalog["variant"], title="مدل تست", year_jalali=1399, mileage=0,
+            current_price=2_000_000_000 + i, publish_at=_NOW, last_seen_at=_NOW,
+            first_seen_at=_NOW, body_status="بدون رنگ")
+    Ad.objects.filter(code="ad7").update(description="پلاک منطقه آزاد")
+    Ad.objects.create(
+        code="used9", brand=catalog["brand"], model=catalog["model"],
+        variant=catalog["variant"], title="مدل تست", year_jalali=1399, mileage=90_000,
+        current_price=1_100_000_000, publish_at=_NOW, last_seen_at=_NOW,
+        first_seen_at=_NOW, body_status="بدون رنگ")
+
+    body = anonymous_client.get(url).json()
+    assert (body["year"], body["condition"]) == (1399, "clean")
+    assert body["prices"] == [m * 1_000_000 for m in
+                              (1000, 1020, 1040, 1060, 1080, 1100, 1100, 1120)]
+    assert body["range"]["count"] == 8
+    assert body["range"]["confidence"] == "normal"
+    assert body["range"]["p25"] <= body["range"]["median"] <= body["range"]["p75"]
+
+
+@pytest.mark.django_db
+def test_the_shared_board_says_where_similar_ads_sit(catalog, api_client):
+    Ad.objects.filter(model=catalog["model"]).update(body_status="بدون رنگ")
+    Ad.objects.filter(code="ad0").update(publish_at=timezone.now())
+    DealScoreCache.objects.create(ad_id="ad0", score=6.5, discount_pct=6.5,
+                                  peer_median=1_070_000_000, components={"deal_status": "deal"})
+    row = api_client.get("/api/analytics/deal-scores/").json()["results"][0]
+    assert row["usual"]["confidence"] == "normal"
+    assert 1_000_000_000 < row["usual"]["p25"] < row["usual"]["p75"] < 1_140_000_000
+    # A filtered board is computed per request, so it skips the extra query.
+    row = api_client.get("/api/analytics/deal-scores/?year=1399").json()["results"][0]
+    assert row["usual"] is None
 
 
 @pytest.mark.django_db

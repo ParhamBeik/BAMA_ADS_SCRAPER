@@ -57,6 +57,8 @@ export interface Deal {
   price: number | null;
   peer_median: number | null;
   peer_count: number | null;
+  /** The middle half of its like-for-like group, on the unfiltered board only. */
+  usual?: { p25: number; p75: number; confidence: "low" | "normal" } | null;
   confidence: string | null;
   age_days: number | null;
   days_listed: number | null;

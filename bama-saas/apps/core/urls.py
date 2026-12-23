@@ -17,6 +17,7 @@ urlpatterns = [
     path("models/<int:model_pk>/variants/", views.ModelVariantsView.as_view(),
          name="model-variants"),
     path("models/<int:model_pk>/explore/", views.model_explore, name="model-explore"),
+    path("models/<int:model_pk>/tape/", views.model_tape, name="model-tape"),
 
     # Listing photos, proxied and cached. Not under /ads/ because it is bytes,
     # not JSON, and it is the one route the SPA points an <img> at.

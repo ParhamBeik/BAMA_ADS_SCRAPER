@@ -2,20 +2,31 @@
 
 from __future__ import annotations
 
+import statistics
 from collections import defaultdict
+from collections.abc import Iterable
 from datetime import timedelta
 
+from django.db.models import Q
 from django.utils import timezone
 
 from apps.core.coverage import coverage_state
-from apps.core.models import Model
+from apps.core.models import Ad, Model
 from apps.core.pricing import (
     MIN_PEERS,
     peer_distribution,
+    percentile,
+    price_range,
     price_set_rows,
     scorable_rows,
 )
-from apps.core.quality import NEW, condition_band, plate_class, without_cohort_outliers
+from apps.core.quality import (
+    NEW,
+    condition_band,
+    peer_band,
+    plate_class,
+    without_cohort_outliers,
+)
 
 RANGE_KEYS = ("count", "p10", "p25", "median", "p75", "p90", "width_pct", "wide", "clusters",
               "old_price_pct", "old_price_days")
@@ -126,3 +137,75 @@ def model_exploration(model_id: int, *, variant_id: int | None = None,
         "purchase_price": None,
         "purchase_price_reason": "No validated transaction-price evidence is available.",
     }
+
+
+def _like_for_like(where: Q) -> dict[tuple, list[int]]:
+    """Asking prices by peer group: model, trim, year, condition and plate.
+
+    The same key and population as ``pricing.strict_peers``, read in one query
+    for many groups at once.
+    """
+    groups: dict[tuple, list[int]] = defaultdict(list)
+    for m, v, y, price, km, body, text in (
+            without_cohort_outliers(scorable_rows()).filter(where)
+            .exclude(variant_id=None).exclude(year_jalali=None)
+            .values_list("model_id", "variant_id", "year_jalali", "current_price",
+                         "mileage", "body_status", "description")):
+        groups[(m, v, y, peer_band(body, km), plate_class(text))].append(price)
+    return groups
+
+
+def model_tape(model_id: int) -> dict:
+    """One model's price, told through the group of like cars that shows it best.
+
+    A model mixes trims and years, so its own middle price describes no car. This
+    picks one like-for-like group: a trustworthy range first, then used cars,
+    then the most ads. ``prices`` are the asks themselves, one dot each.
+    """
+    model = Model.objects.select_related("brand").get(pk=model_id)
+    name = {"id": model.pk, "name": model.name_fa, "brand": model.brand.name_fa}
+    groups = {k: (prices, price_range(prices, year_jalali=k[2]))
+              for k, prices in _like_for_like(Q(model_id=model_id)).items()
+              if k[3] and not k[4]}
+    if not groups:
+        return {"available": False, "reason": "insufficient_listings", "model": name}
+
+    def rank(key):
+        prices, found = groups[key]
+        return (found["confidence"] == "normal", key[3] != NEW, len(prices), key[2])
+
+    best = max(groups, key=rank)
+    prices, found = groups[best]
+    return {
+        "available": True,
+        "model": name,
+        "variant": model.variants.get(pk=best[1]).name_fa,
+        "year": best[2],
+        "condition": best[3],
+        "range": {**found, "p25": int(percentile(prices, 25)),
+                  "median": int(statistics.median(prices)),
+                  "p75": int(percentile(prices, 75))},
+        "prices": sorted(prices),
+    }
+
+
+def usual_prices(ads: Iterable[Ad]) -> dict[str, dict]:
+    """``{code: {p25, p75, confidence}}``: the middle half of each ad's peers."""
+    ads = [a for a in ads if None not in (a.model_id, a.variant_id, a.year_jalali)]
+    if not ads:
+        return {}
+    where = Q()
+    for m, v, y in {(a.model_id, a.variant_id, a.year_jalali) for a in ads}:
+        where |= Q(model_id=m, variant_id=v, year_jalali=y)
+    groups = _like_for_like(where)
+    out = {}
+    for ad in ads:
+        prices = groups.get((ad.model_id, ad.variant_id, ad.year_jalali,
+                             peer_band(ad.body_status, ad.mileage),
+                             plate_class(ad.description)))
+        if prices:
+            out[ad.pk] = {
+                "p25": int(percentile(prices, 25)), "p75": int(percentile(prices, 75)),
+                "confidence": price_range(prices, year_jalali=ad.year_jalali)["confidence"],
+            }
+    return out

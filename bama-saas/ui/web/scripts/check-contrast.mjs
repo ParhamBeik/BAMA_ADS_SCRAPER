@@ -69,8 +69,18 @@ for (const fg of ["text", "muted", "accent", "up", "down", "warn"]) {
     TEXT_ON_SURFACE.push([fg, bg, fg === "text" ? 7 : 4.5]);
   }
 }
+// The public look of docs/DESIGN.md: text and price labels on its two surfaces,
+// the word printed on a filled label, and the ink on the yellow tape.
+const LABELS = ["best", "good", "fair", "high", "over", "rare"];
+const PUBLIC = [
+  ...["p-ink", "p-soft", ...LABELS].flatMap((fg) => ["p-bg", "p-panel"].map((bg) => [fg, bg, 4.5])),
+  ...LABELS.map((bg) => ["p-on-label", bg, 4.5]),
+  ["tape-ink", "tape", 7],
+  ["p-bg", "p-ink", 7],
+];
 const PAIRS = [
   ...TEXT_ON_SURFACE,
+  ...PUBLIC,
   ["accent-fg", "accent", 4.5],   // a filled primary button
   ["accent", "accent-soft", 4.5], // an active filter chip
   ["warn", "warn-soft", 4.5],     // the staleness badge
