@@ -419,6 +419,21 @@ def test_peer_distribution_of_nothing_is_empty_not_zeroes():
     assert FP.peer_distribution([]) == {}
 
 
+def test_the_cluster_check_does_not_re_sort_the_group_for_every_price(monkeypatch):
+    """percentile() sorts, so calling it per price made the market-wide answer
+    (33,000 prices) take a minute. Counted, not timed, so a slow runner cannot
+    fail it."""
+    calls = []
+    real = FP.percentile
+    monkeypatch.setattr(FP, "percentile", lambda v, p: calls.append(p) or real(v, p))
+
+    prices = [100] * 60 + [140] * 60
+    assert FP.price_clusters(prices) == {
+        "gap_from": 100, "gap_to": 140, "below": 60, "above": 60,
+    }
+    assert len(calls) == 2
+
+
 @pytest.fixture
 def scored(db, cohort):
     """Deal rows at chosen ages and discounts, anchored on the real clock."""
