@@ -107,6 +107,7 @@ def test_the_shared_cache_never_mixes_a_visitor_and_a_member(anonymous_client, a
 @pytest.mark.parametrize("text", [
     "09123456789", "۰۹۱۲۳۴۵۶۷۸۹", "٠٩١٢٣٤٥٦٧٨٩", "0912 345 67 89", "0912-345-6789",
     "+989123456789", "00989123456789", "+98 912 345 6789", "9123456789", "021-88776655",
+    "0096891234567", "+968 9123 4567",
     "t.me/seller_1", "https://wa.me/989123456789", "@seller_shop",
 ])
 def test_contact_details_are_hidden(text):
