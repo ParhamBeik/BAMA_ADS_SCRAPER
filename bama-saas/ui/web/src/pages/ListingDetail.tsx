@@ -1,16 +1,28 @@
-import { useState } from "react";
-import { useMlEnabled } from "../auth";
-import { useQuery } from "@tanstack/react-query";
+/**
+ * One car: is this price good, and is this the car I want?
+ *
+ * Sections and their order come from docs/DESIGN.md. The route stays open for
+ * an ad that has left the feed, because a saved car must still open and say so.
+ */
+import { useState, type ReactNode } from "react";
+import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, ApiError } from "../api";
-import { Async, BamaLink, FLAG_LABEL, Fa, ListingActions, LowConfidenceRange, PriceBar, PriceVerdict, Provenance, RangeNotes, HowWeKnow } from "../ui";
-import { bothDates, fa, faDate, modelYear, num, pct, toman, tooLow, trimNote } from "../format";
-import type { Basis, Distribution, PriceRange, Verdict } from "../ui";
-import { verdictNote, type Deal } from "../components/DealCard";
+import { useAuth, useMlEnabled } from "../auth";
+import { DEAL_REASON, type Deal } from "../components/DealCard";
 import { FollowButton } from "../components/FollowButton";
+import { ModelEstimate } from "../components/ModelEstimate";
+import { dealLabel, PictureCard, priceDoubted } from "../components/PictureCard";
+import {
+  DaysBar, gapWords, priceLabel, PricePlate, priceSteps, PriceSteps, PriceTape, STRIP_REACH,
+  stepsHeading, TREND_DAYS, TrendBody, type PricePoint, type TapeRange, type Trend,
+} from "../components/PriceParts";
 import { qs } from "../filters";
+import { faCount, faDay, faMoney, faName, faPct, faRange, fullName, tooLow, trimNote } from "../format";
+import { Async, BamaLink, FLAG_LABEL, HowWeKnow, ListingActions } from "../ui";
+import type { Distribution, PriceRange, Verdict } from "../ui";
 
-type Ad = {
+interface Ad {
   code: string;
   title: string;
   brand_name: string;
@@ -19,7 +31,6 @@ type Ad = {
   variant_id: number | null;
   variant_name: string;
   year_jalali: number | null;
-  year_calendar?: string;
   mileage: number | null;
   current_price: number | null;
   first_seen_at?: string | null;
@@ -31,16 +42,12 @@ type Ad = {
   district?: string;
   body_status?: string;
   description: string;
-  // Proxied through our own origin (apps/core/images.py), not hotlinked.
+  /** Proxied through our own origin (apps/core/images.py), not hotlinked. */
   image_url: string;
   image_urls: string[];
-  // Absolute, unlike the raw `url` column it is derived from — that one is a
-  // site-relative path and resolved against this app, not bama.ir.
   bama_url: string;
   seller_authenticated: boolean | null;
   cohort_flags: string[];
-  // The browse list is ACTIVE-only, but this route is deliberately not: a saved
-  // ad that has since been delisted must still open. It has to say so.
   status?: string;
   last_seen_at?: string | null;
   removed_at?: string | null;
@@ -51,157 +58,455 @@ type Ad = {
   condition_flagged?: boolean;
   condition_band?: string | null;
   mileage_implausible?: boolean;
-  // Not yet in the generated schema (another agent is adding these to the API);
-  // kept optional/local so this page renders fine against an old API response too.
   seller_type?: "dealer" | "private" | null;
   dealer_name?: string | null;
-};
+}
 
-type FairPrice = {
-  available?: boolean;
+interface FairPrice {
   reason?: string;
   fair_value?: number | null;
-  asking?: number | null;
-  gap_pct?: number | null;
-  verdict?: Verdict;
-  /** Against the plain peer median, like the deal card's badge. */
-  median_gap_pct?: number | null;
   median_verdict?: Verdict;
-  basis?: Basis;
-  confidence?: string;
   position_pct?: number | null;
-  peer_count?: number;
   cohort_stale?: boolean;
   distribution?: Distribution;
   price_range?: PriceRange | null;
+  /** The asks behind the range, for the tape. */
+  tape?: { prices: number[]; range: TapeRange & { count: number } };
   /** A free-zone or taxi plate is compared only with its own kind. */
   plate?: "" | "free_zone" | "taxi";
   /** Codes of the peers, sent only for a thin group so it can be checked. */
   peers?: string[];
-  as_of?: string;
-  methodology_version?: number;
-  coverage?: Record<string, unknown>;
-};
+}
 
-/**
- * One large photo and a strip of the rest.
- *
- * It was a three-column grid of equal tiles, so the most common case — a
- * listing with one photo — drew that photo at a third of the card's width
- * beside two empty cells, and on a slow image proxy the card read as blank.
- */
-function Gallery({ title, urls }: { title: string; urls: string[] }) {
-  const [active, setActive] = useState(0);
-  if (!urls.length) {
-    return (
-      <div className="gallery card">
-        <div className="gallery-hero"><div className="thumb-fallback">بدون تصویر</div></div>
-      </div>
-    );
-  }
-  const current = urls[Math.min(active, urls.length - 1)];
+interface Liquidity {
+  available?: boolean;
+  median_days?: number | null;
+  median_days_at_least?: number | null;
+}
+
+const DAY = 86_400_000;
+const LONG_DAY = { day: "numeric", month: "long", year: "numeric" } as const;
+/** Flags that doubt the price itself. A high outlier is only expensive. */
+const DOUBTFUL_FLAGS = ["price_outlier_low", "suspect_installment_price", "suspect_misfiled", "price_implausible"];
+
+/** What the page may say about this price, decided once for every section. */
+function judge(ad: Ad, fair?: FairPrice, deal?: Deal) {
+  const thin = fair?.tape?.range.confidence === "low";
+  const low = tooLow(ad.current_price, fair?.distribution?.p10);
+  const doubtful = Boolean(ad.price_basis_unclear || low || priceDoubted(deal?.deal_reasons)
+    || ad.cohort_flags?.some((f) => DOUBTFUL_FLAGS.includes(f)));
+  return {
+    thin, low, doubtful,
+    label: fair?.tape && ad.current_price
+      ? priceLabel({ thin, doubtful, deal: deal?.deal_status === "deal", verdict: fair.median_verdict })
+      : undefined,
+  };
+}
+type Judgement = ReturnType<typeof judge>;
+
+/** One large photo and the rest as small ones. A photo that fails is dropped. */
+function Gallery({ name, urls }: { name: string; urls: string[] }) {
+  const [failed, setFailed] = useState<string[]>([]);
+  const [chosen, setChosen] = useState<string>();
+  const shown = urls.filter((u) => !failed.includes(u));
+  const current = chosen && shown.includes(chosen) ? chosen : shown[0];
+  const drop = (url: string) => setFailed((old) => [...old, url]);
+  if (!current) return <div className="car-photo is-empty">{name}<small>این آگهی عکس ندارد</small></div>;
   return (
-    <div className="gallery card">
-      <div className="gallery-hero">
-        <img
-          key={current}
-          src={current}
-          alt={`${title} — تصویر ${active + 1} از ${urls.length}`}
-          onError={(e) => { (e.target as HTMLImageElement).style.opacity = "0.3"; }}
-        />
+    <>
+      <div className="car-photo">
+        <img key={current} src={current} fetchPriority="high" onError={() => drop(current)}
+          alt={`${name}، عکس ${faCount(shown.indexOf(current) + 1)} از ${faCount(shown.length)}`} />
       </div>
-      {urls.length > 1 && (
-        <div className="gallery-strip" role="list">
-          {urls.map((src, index) => (
-            // The listitem wraps the button: role="listitem" on the button
-            // itself replaced its button role for screen readers.
-            <div key={src} role="listitem">
-              <button
-                type="button"
-                aria-label={`تصویر ${index + 1}`}
-                aria-current={index === active ? "true" : undefined}
-                onClick={() => setActive(index)}
-              >
-                <img src={src} alt="" loading="lazy" />
-              </button>
-            </div>
+      {shown.length > 1 && (
+        <div className="car-thumbs">
+          {shown.map((url, i) => (
+            <button key={url} type="button" aria-label={`عکس ${faCount(i + 1)}`}
+              aria-current={url === current || undefined} onClick={() => setChosen(url)}>
+              <img src={url} alt="" loading="lazy" onError={() => drop(url)} />
+            </button>
           ))}
         </div>
       )}
-    </div>
+    </>
   );
 }
 
-function Spec({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div>
-      <dt>{label}</dt>
-      <dd>{children}</dd>
-    </div>
-  );
-}
+const GONE_REASON: Record<string, string> = {
+  likely_sold: "فروخته شده",
+  likely_expired: "اعتبار آگهی تمام شده",
+  reposted: "با آگهی تازه‌ای دوباره ثبت شده",
+};
 
 /**
- * What we know about a listing that is no longer on the feed, and how sure we
- * are. Status and reason are shown separately on purpose: "absent" is something
- * we observed, "probably sold" is something we inferred, and collapsing the two
- * would have the page assert a sale that Bama never reported.
+ * What we know about an ad that is not on the feed, and how sure we are. That it
+ * is absent is something we saw; why is something we guessed. Kept apart so the
+ * page never states a sale Bama did not report.
  */
-function ListingState({
-  status,
-  reason,
-  confidence,
-  repostedFrom,
-  lastSeen,
-}: {
-  status: string;
-  reason?: string;
-  confidence?: string;
-  repostedFrom?: string | null;
-  lastSeen?: string | null;
-}) {
-  if (status === "unverified") {
+function ListingState({ ad }: { ad: Ad }) {
+  const seen = ad.last_seen_at && `آخرین بار ${faDay(ad.last_seen_at, LONG_DAY)} دیده شد.`;
+  const why = ad.likely_reason && GONE_REASON[ad.likely_reason];
+  return (
+    <p className="car-gone" role="status">
+      {ad.status === "unverified" ? (
+        <><strong>نمی‌دانیم هنوز در فروش است یا نه.</strong> بررسی آخر ما از باما کامل نبود. {seen}</>
+      ) : (
+        <>
+          <strong>این خودرو دیگر در باما نیست.</strong> {seen}
+          {why && ` ${ad.reason_confidence === "low" ? "حدس ما" : "به احتمال زیاد"}: ${why}.`}
+        </>
+      )}
+      {ad.reposted_from && <> <Link to={`/listing/${ad.reposted_from}`}>آگهی پیشین همین خودرو</Link></>}
+    </p>
+  );
+}
+
+function Warnings({ ad, deal, state }: { ad: Ad; deal?: Deal; state: Judgement }) {
+  const notes = new Set<string>();
+  if (ad.price_basis_unclear) notes.add("این عدد به احتمال زیاد پیش‌پرداخت یا قسط است، نه قیمت کامل خودرو.");
+  for (const flag of ad.cohort_flags ?? []) notes.add(FLAG_LABEL[flag] ?? flag);
+  if (state.low && notes.size === 0) notes.add("این قیمت خیلی پایین‌تر از مشابه‌هاست؛ شاید پیش‌پرداخت یا اشتباه ثبت باشد.");
+  if (deal?.deal_status === "check" && deal.deal_reasons?.length) {
+    notes.add(`پیش از تصمیم بررسی کنید: ${deal.deal_reasons.map((r) => DEAL_REASON[r] ?? r).join("، ")}`);
+  }
+  // Name the field the flag came from: it fires first on the seller's own body
+  // status, and only then on the words of the ad.
+  if (ad.condition_flagged) {
+    notes.add(ad.condition_band && ad.condition_band !== "clean" && ad.body_status
+      ? `فروشنده بدنه را «${faName(ad.body_status)}» ثبت کرده است.`
+      : "نوشته‌ی آگهی به تصادف، پلاک منطقه آزاد یا مانند آن اشاره دارد. آن را بخوانید.");
+  }
+  if (ad.mileage_implausible) notes.add("کارکرد نوشته‌شده باورپذیر نیست و در قیمت حساب نشده است.");
+  if (!notes.size) return null;
+  return <ul className="car-warn" aria-label="هشدارها">{[...notes].map((n) => <li key={n}>{n}</li>)}</ul>;
+}
+
+/** The answer in words. Never one number when the evidence is thin. */
+function Headline({ ad, fair, state }: { ad: Ad; fair: FairPrice; state: Judgement }) {
+  const range = fair.tape?.range;
+  const price = ad.current_price;
+  if (!range) {
     return (
-      <div className="callout warn">
-        این آگهی را از دست داده‌ایم — آخرین بررسی کامل ما از باما ناقص بوده، پس
-        نمی‌توانیم بگوییم هنوز برای فروش هست یا نه.
-        {lastSeen && <> آخرین بار {faDate(lastSeen)} دیده شد.</>}
-      </div>
+      <>
+        <strong>آگهی مشابهی برای مقایسه نیست</strong>
+        <p>هیچ خودرویی با همین تیپ، سال و وضعیت در فروش نیست.</p>
+      </>
     );
   }
-
-  const guess: Record<string, string> = {
-    // Plain facts: the prefix below already says how sure the guess is, and
-    // «به احتمال زیاد: احتمالاً فروخته شده» hedged twice.
-    likely_sold: "فروخته شده",
-    likely_expired: "اعتبار آگهی تمام شده",
-    reposted: "با آگهی تازه‌ای دوباره ثبت شده",
-    unknown: "دلیلش را نمی‌دانیم",
-  };
+  const similar = `${faCount(range.count)} آگهی مشابه`;
+  if (state.thin) {
+    return (
+      <>
+        <strong>مشابه‌ها از {faRange(range.low, range.high)}</strong>
+        <p className="rare">
+          {range.reasons.includes("few_peers")
+            ? `داده کم: فقط ${similar}` : `داده کم: قیمت ${similar} پراکنده است`}
+        </p>
+      </>
+    );
+  }
   return (
-    <div className="callout warn">
-      دیگر در باما فهرست نشده است
-      {lastSeen && <> — آخرین بار {faDate(lastSeen)} دیده شد</>}
-      {reason && guess[reason] && (
+    <>
+      <strong>
+        {state.doubtful ? "شاید این قیمت کامل خودرو نباشد"
+          : price ? gapWords(price, range.median) : `قیمت معمول: ${faMoney(range.median)}`}
+      </strong>
+      <p>
+        {price ? `قیمت معمول ${faMoney(range.median)} تومان، از ${similar}` : `از ${similar}`}
+      </p>
+    </>
+  );
+}
+
+function Facts({ ad, days }: { ad: Ad; days: number | null }) {
+  const gone = ad.status === "removed";
+  const seller = ad.seller_type === "dealer" ? faName(`نمایشگاه ${ad.dealer_name ?? ""}`.trim())
+    : ad.seller_type === "private" ? "شخصی" : "نامشخص";
+  const rows: [string, ReactNode][] = [
+    ["کارکرد", ad.mileage == null ? "نامشخص" : ad.mileage === 0 ? "صفر کیلومتر" : `${faCount(ad.mileage)} کیلومتر`],
+    ["بدنه", faName(ad.body_status || "نامشخص")],
+    ["فروشنده", ad.seller_authenticated ? `${seller}، احراز شده` : seller],
+    [gone ? "در فروش بود" : "در فروش", days == null ? "نامشخص" : days === 0 ? (gone ? "کمتر از یک روز" : "از امروز") : `${faCount(days)} روز`],
+  ];
+  return <dl className="car-facts">{rows.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>;
+}
+
+const PLATE_NOTE = {
+  free_zone: "پلاک منطقه آزاد: فقط با خودروهای پلاک منطقه آزاد مقایسه شده است.",
+  taxi: "تاکسی: فقط با تاکسی‌ها مقایسه شده است.",
+} as const;
+
+function TapeSection({ ad, fair, thin }: { ad: Ad; fair: FairPrice; thin: boolean }) {
+  const mlEnabled = useMlEnabled();
+  const d = fair.distribution;
+  return (
+    <section className="car-tape" aria-label="جای این قیمت میان آگهی‌های مشابه">
+      {fair.tape && <PriceTape prices={fair.tape.prices} range={fair.tape.range} mine={ad.current_price} />}
+      <div className="car-notes">
+        {fair.plate && <p>{PLATE_NOTE[fair.plate]}</p>}
+        {ad.model_id != null && (
+          <Link to={`/price${qs({
+            model: ad.model_id, variant: ad.variant_id ?? undefined, year: ad.year_jalali ?? undefined,
+          })}`}>
+            قیمت سال‌ها و تیپ‌های دیگر
+          </Link>
+        )}
+        <HowWeKnow>
+          <p>
+            {fair.tape?.range.reasons.includes("near_year")
+              ? "برای همین سال آگهی کافی نبود، پس همین تیپ در سال‌های نزدیک هم حساب شده است. "
+              : "مشابه یعنی همین تیپ و سال، با همین وضعیت بدنه و نوع پلاک. "}
+            قیمت‌ها پیشنهاد فروشنده‌اند.
+          </p>
+          {thin ? <p>آگهی مشابه کم یا پراکنده است، پس بازه را عمداً پهن گرفته‌ایم و درباره‌ی این قیمت حکم نمی‌دهیم.</p> : (
+            <>
+              {fair.position_pct != null && <p>این آگهی گران‌تر از {faPct(fair.position_pct)} مشابه‌هاست.</p>}
+              {fair.fair_value != null && <p>با در نظر گرفتن کارکرد، قیمت معمول {faMoney(fair.fair_value)} تومان می‌شود.</p>}
+              {d?.mode?.value != null && (
+                <p>پرتکرارترین قیمت {faMoney(d.mode.value)} تومان است، در {faCount(d.mode.count)} آگهی.</p>
+              )}
+            </>
+          )}
+          {fair.cohort_stale && <p>آگهی‌های مشابه مدتی است دوباره دیده نشده‌اند.</p>}
+          {fair.peers && fair.peers.length > 0 && (
+            <p className="car-peers">
+              آگهی‌های مشابه: {fair.peers.map((c, i) => <Link key={c} to={`/listing/${c}`}>آگهی {faCount(i + 1)}</Link>)}
+            </p>
+          )}
+          <p><Link to="/methodology">روش محاسبه</Link></p>
+        </HowWeKnow>
+        {mlEnabled && <ModelEstimate code={ad.code} lowConfidence={thin} />}
+      </div>
+    </section>
+  );
+}
+
+function StepsPart({ history, ad, end }: { history: PricePoint[]; ad: Ad; end: number }) {
+  const steps = priceSteps(history);
+  if (!steps.length) {
+    return (
+      <>
+        <h2>سابقه‌ی قیمتی ندارد</h2>
+        <p className="soft">{ad.current_price ? "هنوز قیمتی برای این آگهی ثبت نکرده‌ایم." : "فروشنده قیمتی ننوشته است."}</p>
+      </>
+    );
+  }
+  const first = steps[0];
+  const change = Math.round((steps[steps.length - 1].price / first.price - 1) * 100);
+  return (
+    <>
+      <h2>{stepsHeading(steps)}</h2>
+      <p className="soft">
+        {steps.length === 1 ? `از ${faDay(first.at, LONG_DAY)} همین قیمت را دارد.`
+          : change === 0 ? "حالا تقریباً همان قیمت روز اول است."
+            : `حالا ${faPct(change)} ${change < 0 ? "پایین‌تر" : "بالاتر"} از روز اول است.`}
+      </p>
+      {steps.length > 1 && (
         <>
-          {"، "}
-          {confidence === "low" ? "حدس ما: " : "به احتمال زیاد: "}
-          {guess[reason]}
+          <PriceSteps steps={steps} end={end} over={ad.status === "removed"} />
+          <HowWeKnow label="همه‌ی قیمت‌ها">
+            <ul className="car-prices">
+              {[...steps].reverse().map((s) => (
+                <li key={s.at}><span>{faDay(s.at, LONG_DAY)}</span><b>{faMoney(s.price)}</b></li>
+              ))}
+            </ul>
+          </HowWeKnow>
         </>
       )}
-      {repostedFrom && (
-        <>
-          {" "}
-          <Link to={`/listing/${repostedFrom}`}>آگهی پیشین را ببینید</Link>.
-        </>
-      )}
+    </>
+  );
+}
+
+function DaysPart({ ad, days }: { ad: Ad; days: number }) {
+  const liquidity = useQuery({
+    queryKey: ["liquidity", ad.model_id],
+    enabled: ad.model_id != null,
+    staleTime: 30 * 60_000,
+    queryFn: ({ signal }) => api.get<Liquidity>(`/api/research/liquidity/${ad.model_id}/`, signal),
+  });
+  const found = liquidity.data?.available === false ? undefined : liquidity.data;
+  const usual = found?.median_days == null ? null : Math.max(1, Math.round(found.median_days));
+  const gone = ad.status === "removed";
+  return (
+    <div className="car-days">
+      <h2>{days === 0 ? (gone ? "کمتر از یک روز در فروش بود" : "امروز آگهی شده") : `${faCount(days)} روز در فروش${gone ? " بود" : ""}`}</h2>
+      <DaysBar days={days} usual={usual} />
+      <p className="soft">
+        {usual != null ? <><b className="usual">معمول: {faCount(usual)} روز.</b> نیمی از آگهی‌های این مدل تا آن روز از باما برداشته می‌شوند.</>
+          : found?.median_days_at_least != null
+            ? `بیشتر آگهی‌های این مدل بیش از ${faCount(found.median_days_at_least)} روز می‌مانند.`
+            : !liquidity.isLoading && "هنوز نمی‌دانیم آگهی‌های این مدل معمولاً چند روز می‌مانند."}
+      </p>
     </div>
+  );
+}
+
+function TrendPart({ ad }: { ad: Ad }) {
+  const trend = useQuery({
+    queryKey: ["home-trend", ad.model_id],
+    staleTime: 30 * 60_000,
+    queryFn: ({ signal }) => api.get<Trend>(
+      `/api/analytics/market-index/${qs({ scope: "model", id: ad.model_id ?? undefined, days: TREND_DAYS })}`, signal),
+  });
+  const start = trend.data?.window.first_date;
+  return (
+    <div className="car-trend trends">
+      <h2>
+        {fullName(ad.brand_name, ad.model_name)}{start && ` از ${faDay(start, { month: "long" })} تا امروز`}
+      </h2>
+      <Async query={trend} shape="chart">{(t) => <TrendBody trend={t} />}</Async>
+    </div>
+  );
+}
+
+function Similar({ ad }: { ad: Ad }) {
+  const similar = useQuery({
+    queryKey: ["similar", ad.code],
+    queryFn: ({ signal }) => api.get<{ results: Deal[] }>(`/api/ads/${ad.code}/similar/`, signal),
+  });
+  const rows = similar.data?.results;
+  return (
+    <section>
+      <div className="section-head">
+        <h2>{rows?.length === 0 ? "خودروی مشابهی در فروش نیست" : "خودروهای مشابه"}</h2>
+        {ad.model_id != null && (
+          <Link to={`/cars${qs({ model: ad.model_id })}`}>همه‌ی آگهی‌های {fullName(ad.brand_name, ad.model_name)}</Link>
+        )}
+      </div>
+      {rows?.length !== 0 && (
+        <Async query={similar} shape="cards">
+          {({ results }) => (
+            <>
+              <div className="pic-cards similar">{results.map((d) => <PictureCard key={d.code} deal={d} />)}</div>
+              {results.some((d) => dealLabel(d) !== "rare") && (
+                <p className="soft strip-scale">
+                  خط زیر هر قیمت: راست {faPct(STRIP_REACH)} ارزان‌تر، چپ {faPct(STRIP_REACH)} گران‌تر از قیمت معمول
+                </p>
+              )}
+            </>
+          )}
+        </Async>
+      )}
+    </section>
+  );
+}
+
+function SellerWords({ ad }: { ad: Ad }) {
+  const rows = ([
+    ["سال ساخت", ad.year_jalali && faName(`${ad.year_jalali} (${ad.year_jalali + 621})`)],
+    ["تیپ", faName(ad.variant_name)],
+    ["گیربکس", ad.transmission],
+    ["سوخت", ad.fuel],
+    ["نوع بدنه", ad.body_type],
+    ["شهر", faName([ad.city_name, ad.district].filter(Boolean).join("، "))],
+    ["اولین بار دیده شد", ad.first_seen_at && faDay(ad.first_seen_at, LONG_DAY)],
+    ["آخرین تغییر در باما", ad.publish_at && faDay(ad.publish_at, LONG_DAY)],
+  ] as [string, string | null][]).filter(([, v]) => v);
+  return (
+    <section className="car-words">
+      <div>
+        <h2>نوشته‌ی فروشنده</h2>
+        <p dir="auto">{ad.description || "فروشنده توضیحی ننوشته است."}</p>
+      </div>
+      <dl className="car-specs">{rows.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
+    </section>
+  );
+}
+
+function FollowPitch({ ad }: { ad: Ad }) {
+  const { user } = useAuth();
+  if (ad.model_id == null) return null;
+  return (
+    <section className="pitch bleed">
+      <div>
+        <h2>قیمت خودروهای مثل این را دنبال کنید</h2>
+        <p className="soft">
+          {user ? "تغییرها را در صفحه‌ی «من» می‌بینید." : "تغییرها را در صفحه‌ی «من» می‌بینید. حساب رایگان می‌خواهد."}
+        </p>
+      </div>
+      <FollowButton scope={{
+        model: String(ad.model_id),
+        variant: ad.variant_id != null ? String(ad.variant_id) : undefined,
+        year: ad.year_jalali != null ? String(ad.year_jalali) : undefined,
+      }} />
+    </section>
+  );
+}
+
+/** The queries start together, but nothing under the photo is drawn before the
+ *  car itself is: the rest would only be pushed down when it lands. */
+function Car({ ad, fair, deal, history }: {
+  ad: Ad;
+  fair: UseQueryResult<FairPrice>;
+  deal: UseQueryResult<Deal>;
+  history: UseQueryResult<{ series?: PricePoint[] }>;
+}) {
+  const navigate = useNavigate();
+  // Bama writes «پژو، 206»; the comma belongs to its form, not to the name.
+  const name = faName(ad.title.replace("،", ""));
+  const photos = ad.image_urls?.length ? ad.image_urls : ad.image_url ? [ad.image_url] : [];
+  const gone = ad.status === "removed" ? ad.removed_at ?? ad.last_seen_at : null;
+  const end = gone ? Date.parse(gone) : Date.now();
+  // Bama restarts its date when the seller renews the ad; our first sight does not.
+  const starts = [ad.first_seen_at, ad.publish_at].filter(Boolean).map((d) => Date.parse(d!));
+  const days = starts.length ? Math.max(0, Math.floor((end - Math.min(...starts)) / DAY)) : null;
+  const state = judge(ad, fair.data, deal.data);
+  // A price that never changed leaves half the band empty; the days fill it.
+  const flat = history.isError || (history.data && priceSteps(history.data.series ?? []).length < 2);
+  const onSale = days != null && <DaysPart ad={ad} days={days} />;
+  // Neither the word nor the warning may change after it is read.
+  const judged = !fair.isLoading && !deal.isLoading;
+  return (
+    <>
+      <section className="car-stage bleed">
+        {window.history.length > 1
+          ? <button type="button" className="car-back" onClick={() => navigate(-1)}>بازگشت</button>
+          : <Link className="car-back" to="/cars">همه‌ی خودروها</Link>}
+        <h1>{name}</h1>
+        <p>{[faName(trimNote(ad.title, ad.variant_name)), faName(ad.year_jalali), faName(ad.city_name)]
+          .filter(Boolean).join("، ")}</p>
+        <Gallery name={name} urls={photos} />
+      </section>
+      <section className="car-answer">
+        <div>
+          {ad.status && ad.status !== "active" && <ListingState ad={ad} />}
+          {ad.current_price
+            ? <PricePlate price={ad.current_price} label={judged ? state.label : undefined} />
+            : <p className="car-noprice">قیمت در آگهی نیامده است</p>}
+          <div className="car-headline">
+            <Async query={{ ...fair, isLoading: !judged, data: fair.data && { fair: fair.data } }}>
+              {(data) => <Headline ad={ad} fair={data.fair} state={state} />}
+            </Async>
+          </div>
+          {judged && <Warnings ad={ad} deal={deal.data} state={state} />}
+          <div className="car-actions">
+            <BamaLink href={ad.bama_url} className="main">دیدن آگهی در باما</BamaLink>
+            <ListingActions code={ad.code} />
+          </div>
+        </div>
+        <Facts ad={ad} days={days} />
+      </section>
+      {fair.isLoading ? <div className="tape-wait" /> : fair.data && <TapeSection ad={ad} fair={fair.data} thin={state.thin} />}
+      <section className="car-band bleed">
+        <div>
+          <Async query={history} shape="chart">
+            {(rows) => <StepsPart history={rows.series ?? []} ad={ad} end={end} />}
+          </Async>
+          {flat && onSale}
+        </div>
+        <div>
+          {!flat && onSale}
+          {ad.model_id != null && <TrendPart ad={ad} />}
+        </div>
+      </section>
+      <SellerWords ad={ad} />
+      <Similar ad={ad} />
+      <FollowPitch ad={ad} />
+    </>
   );
 }
 
 export function ListingDetail() {
-  const mlEnabled = useMlEnabled();
-  const navigate = useNavigate();
   const { code = "" } = useParams();
   const ad = useQuery({
     queryKey: ["ad", code],
@@ -215,487 +520,33 @@ export function ListingDetail() {
   });
   const history = useQuery({
     queryKey: ["price-history", code],
-    queryFn: ({ signal }) => api.get<{ series?: { price: number; observed_at: string }[] }>(`/api/ads/${code}/price-history/`, signal),
+    queryFn: ({ signal }) => api.get<{ series?: PricePoint[] }>(`/api/ads/${code}/price-history/`, signal),
     enabled: !!code,
   });
-
-  return (
-    <div className="stack">
-      {ad.error instanceof ApiError && ad.error.status === 404 ? (
-        <div className="state">
-          <strong>این آگهی پیدا نشد.</strong>
-          <p className="empty-hint">شاید حذف شده یا نشانی اشتباه است.</p>
-          <Link to="/cars" className="empty-action">دیدن خودروها</Link>
-        </div>
-      ) : <Async query={ad}>
-        {(data) => (
-          <>
-            {/* One parent, and the right one. This read
-                «معامله‌ها / جست‌وجو / ...» — two crumbs at the same level, the
-                first of them pointing at the home page and labelled as the
-                deal board. A listing is reached from the Explorer. */}
-            <div className="breadcrumb">
-              {window.history.length > 1 ? (
-                <button
-                  type="button"
-                  onClick={() => navigate(-1)}
-                  className="underline decoration-border underline-offset-2 hover:text-text"
-                >
-                  بازگشت
-                </button>
-              ) : (
-                <Link to="/cars">خودروها</Link>
-              )}{" "}
-              / <Fa>{data.title}</Fa>
-            </div>
-            <div className="detail-layout">
-              <Gallery
-                // Keyed so moving to another listing opens on its first photo.
-                key={code}
-                title={data.title}
-                urls={data.image_urls?.length ? data.image_urls : data.image_url ? [data.image_url] : []}
-              />
-              <div className="stack">
-                <div className="card">
-                  <h1><Fa>{data.title}</Fa></h1>
-                  <p className="stat-sub" style={{ margin: "2px 0 0" }}>
-                    {trimNote(data.title, data.variant_name) && <><Fa>{trimNote(data.title, data.variant_name)}</Fa> · </>}
-                    {modelYear(data.year_jalali, data.year_calendar)}
-                  </p>
-                  {data.status && data.status !== "active" && (
-                    <ListingState
-                      status={data.status}
-                      reason={data.likely_reason}
-                      confidence={data.reason_confidence}
-                      repostedFrom={data.reposted_from}
-                      lastSeen={data.last_seen_at}
-                    />
-                  )}
-                  <p className="price">{data.current_price != null ? toman(data.current_price) : "—"}</p>
-                  {/* Primary listing actions + model price link grouped right under the price. */}
-                  <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-                    <BamaLink href={data.bama_url} className="btn primary" />
-                    <ListingActions code={data.code} />
-                    {data.model_id != null && (
-                      <>
-                        <Link
-                          className="btn"
-                          to={`/price${qs({
-                            model: data.model_id,
-                            variant: data.variant_id ?? undefined,
-                            year: data.year_jalali ?? undefined,
-                          })}`}
-                        >
-                          قیمت این خودرو در بازار
-                        </Link>
-                        <FollowButton scope={{
-                          model: String(data.model_id),
-                          variant: data.variant_id != null ? String(data.variant_id) : undefined,
-                          year: data.year_jalali != null ? String(data.year_jalali) : undefined,
-                        }} />
-                      </>
-                    )}
-                  </div>
-                  {data.price_basis_unclear && (
-                    <div className="callout warn">
-                      این عدد به احتمال زیاد پیش‌پرداخت یا قسط است، نه قیمت کامل
-                      خودرو — از فهرست معامله‌ها کنار گذاشته شده.
-                    </div>
-                  )}
-                  {/* Name the field the flag came from. This always blamed the
-                      description, but the flag fires first on Bama's structured
-                      body-status column — so an ad reading «ماشین فوق العاده
-                      سالم» was captioned as describing its own crash. */}
-                  {data.condition_flagged && (
-                    <div className="callout warn">
-                      {data.condition_band && data.condition_band !== "clean" && data.body_status
-                        ? `فروشنده وضعیت بدنه را «${data.body_status}» ثبت کرده — پیش از مقایسه قیمت آن را در نظر بگیرید.`
-                        : "توضیحات آگهی به وضعیت خودرو اشاره کرده (تصادف، پلاک منطقه آزاد یا مشابه) — پیش از مقایسه قیمت آن را بخوانید."}
-                    </div>
-                  )}
-                  {/* Label above value, two per row: a stack of "key: value"
-                      sentences made the reader parse nine lines to find the
-                      one fact they came for. */}
-                  <dl className="spec-grid">
-                    <Spec label="سال ساخت">{modelYear(data.year_jalali, data.year_calendar)}</Spec>
-                    {/* Bama's date resets whenever the seller bumps the ad,
-                        so the first sighting is the honest "listed on". */}
-                    <Spec label="اولین بار دیده‌شده">{bothDates(data.first_seen_at)}</Spec>
-                    <Spec label="آخرین به‌روزرسانی در باما">{bothDates(data.publish_at)}</Spec>
-                    {/* The unit is not decoration: "262,000" alone is a
-                        number the reader has to guess the meaning of. */}
-                    <Spec label="کارکرد">
-                      {data.mileage != null ? `${num(data.mileage)} کیلومتر` : "—"}
-                      {data.mileage_implausible && (
-                        <span className="badge warn" style={{ marginInlineStart: 6 }}>
-                          باورپذیر نیست — در محاسبه قیمت نادیده گرفته شده
-                        </span>
-                      )}
-                    </Spec>
-                    <Spec label="وضعیت بدنه"><Fa>{data.body_status || "—"}</Fa></Spec>
-                    <Spec label="گیربکس">{data.transmission || "—"}</Spec>
-                    <Spec label="نوع بدنه">{data.body_type || "—"}</Spec>
-                    <Spec label="سوخت">{data.fuel || "—"}</Spec>
-                    <Spec label="شهر">
-                      <Fa>{data.city_name || "—"}</Fa>{data.district ? ` / ${data.district}` : ""}
-                    </Spec>
-                    <Spec label="فروشنده">
-                      {data.seller_type === "dealer"
-                        ? <>نمایشگاه <Fa>{data.dealer_name || ""}</Fa></>
-                        : data.seller_type === "private" ? "شخصی" : "—"}
-                      {data.seller_authenticated && (
-                        <span className="badge" style={{ marginInlineStart: 6 }}>احراز شده</span>
-                      )}
-                    </Spec>
-                  </dl>
-                  {data.cohort_flags?.map((f) => (
-                    <div key={f} className="callout warn">
-                      {FLAG_LABEL[f] ?? f}
-                    </div>
-                  ))}
-                </div>
-                <div className="card">
-                  <h2>توضیحات</h2>
-                  <p><Fa>{data.description || "توضیحی ثبت نشده است."}</Fa></p>
-                </div>
-              </div>
-            </div>
-          </>
-        )}
-      </Async>}
-
-      {/* Held back until the listing itself has rendered, and that ordering is
-          the whole point. These three panels resolve independently of `ad`, so
-          they used to paint their own skeletons at the very top of an otherwise
-          empty page — and then the gallery, the title and the description
-          arrived *above* them and shoved them down by about a thousand pixels.
-          That single reflow was a 0.47 layout shift on a phone. Rendering them
-          only once there is something above them to sit under costs nothing:
-          the queries are already in flight either way, and a price verdict with
-          no car above it was not readable anyway. It also stops a bad listing
-          code printing "این مورد پیدا نشد." four times over. */}
-      {ad.isSuccess && (
-        <>
-      <div className="card">
-        <h2>ارزیابی قیمت</h2>
-        <Async query={fair}>
-          {(fp) => (
-            <>
-              {/* The one line a reader can act on, before any arithmetic. */}
-              <PriceVerdict
-                // The card's number, so one ad never reads two discounts. The
-                // mileage-adjusted fair value stays behind the tap below.
-                verdict={fp.median_verdict ?? fp.verdict}
-                gapPct={fp.median_gap_pct ?? fp.gap_pct}
-                basis={fp.basis}
-                peerCount={fp.peer_count}
-                // The range below carries the same badge; one is enough.
-                confidence={fp.price_range?.confidence === "low" ? undefined : fp.confidence}
-              />
-              {/* Where this car sits among its peers: the bar's legend already
-                  carries this ad, the median and the middle half, so they are
-                  not repeated in a table. The rest is behind the tap. */}
-              {tooLow(fp.asking, fp.distribution?.p10) && (
-                <div className="callout warn">این قیمت خیلی پایین‌تر از مشابه‌هاست؛ شاید پیش‌پرداخت یا اشتباه ثبت باشد.</div>
-              )}
-              {fp.plate && (
-                <span className="badge">
-                  {fp.plate === "taxi" ? "مقایسه با تاکسی‌ها" : "مقایسه با پلاک منطقه آزاد"}
-                </span>
-              )}
-              <LowConfidenceRange range={fp.price_range} />
-              {/* A thin group gets the wide range above and no second, tighter one. */}
-              {fp.reason !== "few_peers" && (
-                <PriceBar distribution={fp.distribution} asking={fp.asking} />
-              )}
-              {fp.cohort_stale && <span className="badge warn">مشابه‌ها قدیمی</span>}
-              {/* The deal board's own verdict on this listing, merged into the
-                  valuation card so the user reads one unified assessment. */}
-              <DealVerdict code={code} modelId={ad.data?.model_id} fairVerdict={fp.median_verdict ?? fp.verdict} />
-              <RangeNotes distribution={fp.reason === "few_peers" ? undefined : fp.distribution}>
-                {fp.reason === "few_peers" && (
-                  <p>
-                    این بازه از قیمت همان چند آگهی مشابه ساخته شده و چون تعدادشان کم است،
-                    عمداً پهن‌تر گرفته شده است.
-                  </p>
-                )}
-                {fp.position_pct != null && (
-                  <p>گران‌تر از {pct(fp.position_pct, 0)} آگهی‌های مشابه.</p>
-                )}
-                {fp.fair_value != null && (
-                  <p>قیمت منصفانه با در نظر گرفتن کارکرد: {toman(fp.fair_value)}.</p>
-                )}
-                {fp.distribution?.mode?.value != null && (
-                  <p>
-                    پرتکرارترین قیمت: {toman(fp.distribution.mode.value)} ({fa(fp.distribution.mode.count)} آگهی).
-                  </p>
-                )}
-                {fp.cohort_stale && (
-                  <p>آگهی‌های مشابه این خودرو مدتی است دوباره دیده نشده‌اند.</p>
-                )}
-                {fp.peers && fp.peers.length > 0 && (
-                  <p>
-                    آگهی‌های هم‌گروه:{" "}
-                    {fp.peers.map((c, i) => (
-                      <span key={c}>{i > 0 && " · "}<Link to={`/listing/${c}`}>آگهی {fa(i + 1)}</Link></span>
-                    ))}
-                  </p>
-                )}
-              </RangeNotes>
-              {mlEnabled && <ModelEstimate code={code} lowConfidence={fp.price_range?.confidence === "low"} />}
-              {fp.as_of && <Provenance envelope={fp as never} />}
-            </>
-          )}
-        </Async>
-      </div>
-
-      <div className="card">
-        <h2>تاریخچه قیمت</h2>
-        <Async query={history}>
-          {(rows) => {
-            // The endpoint answers `{series}`, oldest first. This read `results`, so
-            // every car said "no price change" whatever its history held.
-            const list = [...(rows.series ?? [])].reverse();
-            if (list.length < 2) return <p className="muted">تغییر قیمتی ثبت نشده است.</p>;
-            return (
-              <div className="table-wrap">
-              <table className="table">
-                <thead><tr><th>زمان</th><th>قیمت</th></tr></thead>
-                <tbody>
-                  {list.slice(0, 20).map((r, i) => (
-                    <tr key={i}>
-                      <td>{faDate(r.observed_at)}</td>
-                      <td>{toman(r.price)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              </div>
-            );
-          }}
-        </Async>
-      </div>
-        </>
-      )}
-    </div>
-  );
-}
-
-interface DealRow extends Pick<Deal, "deal_status" | "deal_reasons" | "cheaper_than_pct"
-  | "fresh_peers" | "price_age_days"> {
-  discount_pct: number | null;
-  peer_median: number | null;
-  peer_count: number | null;
-  confidence: string | null;
-  days_listed: number | null;
-  liquidity?: { left_pct: number; n: number; window_days: number } | null;
-  components?: { cohort_stale?: boolean };
-}
-
-function DealVerdict({ code, modelId, fairVerdict }: { code: string; modelId?: number | null; fairVerdict?: Verdict }) {
-  const verdict = useQuery({
+  // Not on the board is the common case, not a failure: never retried or shown.
+  const deal = useQuery({
     queryKey: ["deal-score", code],
     enabled: !!code,
-    // Not on the board is the common case and not an error, so a 404 must not
-    // be retried and must not surface as a failed panel.
     retry: false,
-    queryFn: ({ signal }) =>
-      api.get<DealRow>(`/api/analytics/deal-scores/${code}/`, signal),
+    queryFn: ({ signal }) => api.get<Deal>(`/api/analytics/deal-scores/${code}/`, signal),
   });
-
-  const d = verdict.data;
-  // A car the board passed over has nothing to add to the valuation above;
-  // a card reading "not on the board" only looked like a second opinion.
-  if (!d || (d.deal_status !== "deal" && d.deal_status !== "check")) return null;
-  // The two cards ask different peers: this one only cars priced in the last
-  // month, the valuation every live listing. Said, not left to look like a
-  // contradiction.
-  const differs = d.deal_status === "deal" && (fairVerdict === "above" || fairVerdict === "inline");
-  // `pricing` writes a row whatever the sign (a negative discount is a car
-  // priced *above* its peers), and the board filters on the sign at query
-  // time. This card used to assume every row it received was on the board, so
-  // a car 4.6% over the median was captioned "priced below its peers".
-  // The valuation card above already prints the gap and the peer median, so
-  // this card says only what the deal board decided and why.
-  const note = verdictNote(d);
   return (
-    <div className="hero-divider stack">
-      <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-        {d.deal_status === "deal"
-          ? <span className="badge ok">تابلوی معامله‌ها: معامله‌ی خوب</span>
-          : <span className="badge warn">تابلوی معامله‌ها: نیازمند بررسی</span>}
-        {differs && <span className="badge">در مقایسه با قیمت‌های تازه</span>}
-        <Link className="btn ghost" to={`/cars${qs({ deals: "1", model: modelId ? String(modelId) : undefined })}`}>همه معامله‌ها</Link>
-      </div>
-      {note && <p className="stat-sub">{note}</p>}
-      {d.liquidity && (
-        <p className="stat-sub">
-          {Math.round(d.liquidity.left_pct)}% از این مدل ظرف {d.liquidity.window_days} روز برداشته می‌شوند
-        </p>
+    <div className="front car-page">
+      {ad.error instanceof ApiError && ad.error.status === 404 ? (
+        <section className="state">
+          <h1>این آگهی پیدا نشد</h1>
+          <p>شاید حذف شده یا نشانی اشتباه است.</p>
+          <Link to="/cars" className="empty-action">دیدن خودروها</Link>
+        </section>
+      ) : (
+        <Async query={ad}>
+          {(data) => <Car key={code} ad={data} fair={fair} deal={deal} history={history} />}
+        </Async>
       )}
-      {differs && (
-        <HowWeKnow label="تفاوت با ارزیابی قیمت">
-          <p>
-            ارزیابی قیمت همه‌ی آگهی‌های فعال مشابه را می‌سنجد؛ تابلوی معامله‌ها فقط
-            قیمت‌های ماه اخیر را. در بازار صعودی این دو می‌توانند متفاوت باشند.
-          </p>
-        </HowWeKnow>
-      )}
-    </div>
-  );
-}
-
-/** What the learned models say about this car — the band, and what moved it. */
-interface Prediction {
-  available: boolean;
-  reason?: string;
-  price_p10: number;
-  price_p50: number;
-  price_p90: number;
-  residual_pct: number | null;
-  contributions: { feature: string; effect_pct: number | null; base_price?: number }[];
-  anomaly_kind: string | null;
-  sell_fast_prob: number | null;
-  sell_fast_horizon_days: number | null;
-  value_tier: string | null;
-  value_tier_rank: number | null;
-}
-
-/**
- * Feature names, in the language of the car rather than of the column.
- *
- * The API returns machine keys — that is the house rule and it is the right one
- * — so the mapping to Persian lives here, on the screen that draws it.
- */
-const FEATURE_LABEL: Record<string, string> = {
-  mileage: "کارکرد",
-  log_mileage: "کارکرد",
-  year_jalali: "سال ساخت",
-  age_years: "سن خودرو",
-  condition_ordinal: "وضعیت بدنه",
-  days_listed: "مدت حضور آگهی",
-  image_count: "تعداد عکس",
-  description_length: "طول توضیحات",
-  seller_authenticated: "احراز هویت فروشنده",
-  is_dealer: "فروشنده نمایشگاهی",
-  brand_id: "برند",
-  model_id: "مدل",
-  variant_id: "تیپ",
-  city_id: "شهر",
-  body_type: "نوع بدنه",
-  fuel: "سوخت",
-  transmission: "گیربکس",
-};
-
-/** Tier 1 of 4 is the cheap, high-mileage end; the last is the clean end. */
-function tierLabel(tier: string | null, rank: number | null): string | null {
-  if (!tier || rank == null) return null;
-  const total = Number(tier.split("_of_")[1] ?? 0);
-  if (!total) return null;
-  if (rank === 0) return "ارزان‌ترین لایه‌ی این تیپ";
-  if (rank === total - 1) return "گران‌ترین و معمولاً تمیزترین لایه‌ی این تیپ";
-  return `لایه‌ی ${rank + 1} از ${total} در این تیپ`;
-}
-
-function ModelEstimate({ code, lowConfidence }: { code: string; lowConfidence: boolean }) {
-  const prediction = useQuery({
-    queryKey: ["ml-prediction", code],
-    enabled: !!code,
-    // An unscored listing is the ordinary case on a fresh database or right
-    // after a rollback, not an error worth retrying.
-    retry: false,
-    queryFn: ({ signal }) =>
-      api.get<Prediction>(`/api/ads/${code}/prediction/`, signal),
-  });
-
-  const p = prediction.data;
-  if (!p?.available) return null;
-  const base = p.contributions.find((c) => c.feature === "_base");
-  const drivers = p.contributions.filter((c) => c.effect_pct != null);
-  const tier = tierLabel(p.value_tier, p.value_tier_rank);
-
-  return (
-    <div className="hero-divider">
-      <HowWeKnow label="برآورد مدل یادگیرنده">
-      <p>
-        این برآورد جای میانه‌ی آگهی‌های مشابه را نمی‌گیرد — کنارش می‌نشیند.
-        تفاوتش این است که کارکرد، وضعیت بدنه، شهر و نوع فروشنده را هم می‌بیند،
-        چیزهایی که کلید «مدل، تیپ، سال» درباره‌شان چیزی نمی‌داند.
-      </p>
-      {lowConfidence && (
-        <p>
-          بازه‌ی بالا «اطمینان کم» دارد و این برآورد هم بر همان آگهی‌ها تکیه می‌کند؛
-          آن را هم با احتیاط بخوانید.
-        </p>
-      )}
-
-      <ul className="spec-list">
-        <li>برآورد میانی: {toman(p.price_p50)}</li>
-        <li>
-          بازه‌ی محتمل: {toman(p.price_p10)} تا {toman(p.price_p90)}
-        </li>
-        {/* residual = (p50 − price) / p50, so positive means the asking price
-            sits *under* the estimate. A bare "+8.8%" read as "8.8% too dear". */}
-        {p.residual_pct != null && (
-          <li>
-            {p.residual_pct >= 0 ? "ارزان‌تر از برآورد: " : "گران‌تر از برآورد: "}
-            <span className={p.residual_pct >= 0 ? "up" : "down"}>
-              {pct(Math.abs(p.residual_pct))}
-            </span>
-          </li>
-        )}
-        {p.sell_fast_prob != null && p.sell_fast_horizon_days != null && (
-          <li>
-            احتمال برداشته‌شدن ظرف {p.sell_fast_horizon_days} روز:{" "}
-            {pct(p.sell_fast_prob * 100, 0)}
-          </li>
-        )}
-        {tier && <li>{tier}</li>}
-      </ul>
-
-      {p.anomaly_kind === "data_anomaly" && (
-        <div className="callout warn" style={{ marginTop: 8 }}>
-          این آگهی در فضای ویژگی‌ها غیرعادی است — پیش از هر نتیجه‌گیری، خود
-          اطلاعات آگهی را بررسی کنید.
-        </div>
-      )}
-
-      {drivers.length > 0 && (
-        <>
-          <h3 className="card-title" style={{ marginTop: 12 }}>
-            چه چیزی این برآورد را ساخت
-          </h3>
-          <table className="mini-table">
-            <tbody>
-              {/* Below a toman figure any car could have, the "starting
-                  point" is not a price — production printed «1». Hidden until
-                  `ml.inference` reports it in toman. */}
-              {base?.base_price != null && base.base_price >= 1_000_000 && (
-                <tr>
-                  <td>نقطه‌ی شروع (میانگین بازار)</td>
-                  <td className="num">{toman(base.base_price)}</td>
-                </tr>
-              )}
-              {drivers.map((c) => (
-                <tr key={c.feature}>
-                  <td>{FEATURE_LABEL[c.feature] ?? c.feature}</td>
-                  <td className={`num ${(c.effect_pct ?? 0) > 0 ? "up" : "down"}`}>
-                    {pct(c.effect_pct, 1)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {/* Said out loud because the arithmetic on screen would not otherwise
-              reconcile, and an unreconcilable table is the failure this
-              codebase rebuilt the discount badge to avoid. */}
-          <p className="muted text-[11px]">
-            سهم‌ها ضرب‌شونده‌اند، نه جمع‌شونده — جمعشان عمداً برابر اختلاف
-            نهایی نمی‌شود. <Link to="/methodology">روش محاسبه</Link>
-          </p>
-        </>
-      )}
-      </HowWeKnow>
+      <footer className="soft">
+        همه‌ی قیمت‌ها قیمت پیشنهادی فروشنده در آگهی‌های باما است، نه قیمت فروش.{" "}
+        <Link to="/methodology">چطور می‌دانیم؟</Link>
+      </footer>
     </div>
   );
 }

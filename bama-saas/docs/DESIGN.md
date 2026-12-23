@@ -6,8 +6,8 @@ Parham picked this look on 2026-12-23 from three finished samples. Every public 
 similar ads come first and are exact. Cars are shown large, and each page is a few clear, full-width
 sections.
 
-The mix is drawn: Parham approved the front, list and car pages on 2026-12-23, and the front page is
-built from that drawing. This guide was corrected where real data proved it wrong. The parts live in `ui/web/src/components/PriceParts.tsx` and `PictureCard.tsx`, and
+The mix is drawn: Parham approved the front, list and car pages on 2026-12-23, and the front page and
+the one-car page are built from that drawing. This guide was corrected where real data proved it wrong. The parts live in `ui/web/src/components/PriceParts.tsx` and `PictureCard.tsx`, and
 their colours in the two `:root` blocks of `styles.css`.
 
 ## Rules that never change
@@ -38,6 +38,10 @@ is different for every group of cars.
 | داده کم | rare | `price_range.confidence` is `low` |
 
 «داده کم» wins over every other label. If there is no range at all, show no label.
+
+A price that is probably not the car's full price (a down payment, a wrong trim, far under every
+similar ad) gets no label and no gap in words. The warning takes their place, because «خیلی خوب» on a
+down payment is the worst thing a page could say.
 
 ## Colours
 
@@ -81,17 +85,28 @@ above measures at least 4.5:1 on `bg` and `panel`; `npm run check:contrast` must
   plate on cards, rows and the car page.
 - **Price tape.** A full-width yellow ruler with real prices at the ticks. One dot is one similar ad,
   the shaded part is the middle half of them, and the red needle is this car. One tape per page.
+  The ruler stretches to reach this car, up to one more width of the range on that side. Past that the
+  needle stops at the edge and the line under the tape says the car is off the ruler. The needle's label
+  takes the place of the middle half's label, so the line under the tape says the middle half in words.
+- One unit word is enough for a range when both ends share it («۱٫۴۷ تا ۱٫۶۳ میلیارد»). Across a billion each
+  end says its own («۸۵۰ میلیون تا ۱٫۷۲ میلیارد»), and the ruler counts in billions («۰٫۸»).
   The front page has no needle, because no car is chosen there. A model mixes trims and years, so its
   tape shows one like-for-like group: a trustworthy range first, then used cars, then the most ads.
 - **Price strip.** The small version, on every car card: the middle half as a bar, the usual price as
   a line, this car as a coloured mark, and the gap in words. All strips in one list share one scale, from
   20% under the usual price to 20% over it, said once under the cards. The gap in words stays at the
-  right edge and never follows the mark, which cut it off in narrow cards.
+  right edge and never follows the mark, which cut it off in narrow cards. With «داده کم» there is no
+  strip, because a gap in percent is the confident number that rule 5 forbids.
 - **Picture card.** From the showroom: a large photo across the card, then name, trim and year, the
   plate, the strip, and one line with mileage, city and days on sale. The save button sits on the
   photo. The card has a thin border, and stays white (or dark); only the plate and the strip carry the verdict's colour.
-- **Price steps.** A stepped line of this ad's price since its first day, each step labelled.
-- **Days on sale.** One bar against the usual number of days for the model.
+- **Price steps.** A stepped line of this ad's price since the first day we saw it. The first and last
+  prices are always labelled, the ones between only when there is room, and the full list is behind a tap.
+  Prices can go down and up again, so the heading says «۲ بار ارزان‌تر شده» only when every change was
+  down, and «۲ بار تغییر قیمت» when they were mixed. With one price there is no line.
+- **Days on sale.** One bar against the usual number of days for the model. Bama restarts its own date
+  when a seller renews an ad, so count from the earlier of Bama's date and our first sight. «معمول» is the
+  day by which half of the model's ads had left Bama. Never call that "sold".
 - **Model trend.** One line from our first day of data, 14 Tir 1405, until a full year exists. The
   heading names that start, never "a year". It shows the change in percent, because the index follows
   like-for-like prices and has no single price at its ends. With too few ads, say so instead.
@@ -108,7 +123,7 @@ Strangers need four pages. Everything personal stays on one page behind the acco
 | --- | --- |
 | Front `/` | «این خودرو چند می‌ارزد؟» with search beside a large photo, and the tape · cars below the usual price, as picture cards · trend of popular models since our data began · what an account is for |
 | Cars `/cars` | filters and sorting · picture cards |
-| One car `/listing/:code` | large photo with name and trim · plate, gap in words, facts, «دیدن آگهی در باما» and save · the tape · price steps, days on sale, model trend · similar cars |
+| One car `/listing/:code` | large photo with name and trim · plate, gap in words, warnings, facts, «دیدن آگهی در باما» and save · the tape · price steps, days on sale, model trend · the seller's own words and the other facts · similar cars · following cars like this one |
 | One model `/price` | the tape · trend · its cars |
 
 What today's pages become:
@@ -132,10 +147,16 @@ Old addresses must keep redirecting, as they do now. Removing a page is its own 
 - Content is at most 1200 px wide. The tape and coloured sections run edge to edge.
 - One idea per section, with 30 to 56 px of space above and below, and one heading that states the
   finding («۲ بار ارزان‌تر شده»), not the topic («تاریخچه قیمت»).
-- Cards: three in a row on desktop, one on a phone. The front page shows six, and four on a phone.
+- Cards: three in a row on desktop, one on a phone. The front page shows six, and four on a phone. The
+  car page's four similar cars share one row; on a phone their photo sits beside the text, without the strip.
 - Corners are 6 to 8 px. No shadows and no gradients.
 - On a phone (393 px) nothing scrolls sideways except filter chips, and buttons are at least 44 px high.
 - Light and dark are both finished designs. Check every page in both, at 1280 px and 393 px.
+
+## A car that is no longer for sale
+
+Its page still opens. A box above the price says it has left Bama and when we last saw it. Why it left is
+our guess and is worded as one. The days on sale stop at the day it left.
 
 ## Left out on purpose
 

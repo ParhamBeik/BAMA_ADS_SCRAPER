@@ -60,7 +60,11 @@ export interface Deal {
   peer_median: number | null;
   peer_count: number | null;
   /** The middle half of its like-for-like group, on the unfiltered board only. */
-  usual?: { p25: number; p75: number; confidence: "low" | "normal" } | null;
+  usual?: {
+    p25: number; p75: number; confidence: "low" | "normal";
+    /** What the car's own page compares with, and its verdict there. */
+    median?: number; verdict?: string;
+  } | null;
   confidence: string | null;
   age_days: number | null;
   days_listed: number | null;
