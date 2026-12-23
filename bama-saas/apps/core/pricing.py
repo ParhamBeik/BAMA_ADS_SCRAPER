@@ -870,6 +870,23 @@ IMPLAUSIBLE_MAX_RATIO = 0.2
 # A fifth of the median is too far off to need the fair-price minimum: a 0 km
 # Changan with six peers asked 2% of their median and carried no warning.
 IMPLAUSIBLE_MIN_PEERS = 4
+# With no group to compare against, this many toman is still not a car. Measured
+# 2026-12-23 on 199k ads since June: 92 asked less, all 77 that had comparable
+# cars were under a fifth of their median, and most of the rest were new or
+# recent cars too (a 2019 Benz at 40M, a K4 typed in dollars). Prices rise
+# here, so this only ever gets safer; raise it when the cheapest wrecks do.
+IMPLAUSIBLE_FLOOR = 100_000_000
+
+
+def implausible_price(price: int, peer_median: float | None) -> bool:
+    """True when ``price`` cannot be what this car costs.
+
+    Dollar amounts, dropped zeros, deposits and placeholders. One rule for the
+    listings (``flag_suspects``) and the price model's training rows, so an ad
+    the site refuses to show is never one the model is taught or graded on.
+    """
+    return (price < IMPLAUSIBLE_FLOOR
+            or bool(peer_median) and price < IMPLAUSIBLE_MAX_RATIO * peer_median)
 
 # A car this far from its own group's median, outside its P10-P90, with an
 # ordinary odometer for its group, and sitting inside another trim's or year's
@@ -903,8 +920,8 @@ def flag_suspects(*, model_id: int | None = None) -> dict:
              if (m := medians.get((r["model_id"], r["variant_id"], r["year_jalali"])))
              and r["current_price"] < INSTALLMENT_MAX_RATIO * m}
     implausible = {r["code"] for r in rows
-                   if (m := thin_medians.get((r["model_id"], r["variant_id"], r["year_jalali"])))
-                   and r["current_price"] < IMPLAUSIBLE_MAX_RATIO * m}
+                   if implausible_price(r["current_price"], thin_medians.get(
+                       (r["model_id"], r["variant_id"], r["year_jalali"])))}
     installment = {
         code for code, title, description in
         Ad.objects.filter(code__in=cheap).values_list("code", "title", "description")

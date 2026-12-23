@@ -141,7 +141,8 @@ class FeatureSpec:
         return [i for i, c in enumerate(self.columns) if c in set(self.categorical)]
 
 
-def fit_spec(rows: list[dict], *, now: datetime | None = None) -> FeatureSpec:
+def fit_spec(rows: list[dict], *, now: datetime | None = None,
+             columns: tuple[str, ...] = COLUMNS) -> FeatureSpec:
     """Learn the categorical vocabularies from the training rows only.
 
     From the *training* rows, never the whole table: a vocabulary that includes
@@ -154,7 +155,8 @@ def fit_spec(rows: list[dict], *, now: datetime | None = None) -> FeatureSpec:
         seen = sorted({_raw(r, col) for r in rows if _raw(r, col) not in (None, "")},
                       key=str)
         vocabularies[col] = {value: code for code, value in enumerate(seen)}
-    return FeatureSpec(vocabularies=vocabularies, jalali_year=current_jalali_year(now))
+    return FeatureSpec(columns=columns, vocabularies=vocabularies,
+                       jalali_year=current_jalali_year(now))
 
 
 def _raw(row: dict, col: str):

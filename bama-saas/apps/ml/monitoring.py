@@ -149,6 +149,10 @@ def prediction_drift(name: str = MLModel.Name.PRICE) -> dict:
     ordered = sorted(abs(r) for r in residuals)
     live_mae_pct = ordered[len(ordered) // 2]
     holdout_mape = (record.metrics or {}).get("mape")
+    # A median against a median. Against the mean (36%, set by a few absurd
+    # asks) a live median error of 23% read as "better than the exam" while
+    # every estimate was ~30% too high.
+    expected = (record.metrics or {}).get("median_ape") or holdout_mape
     return {
         "available": True,
         "model": name,
@@ -156,10 +160,11 @@ def prediction_drift(name: str = MLModel.Name.PRICE) -> dict:
         "scored_rows": len(residuals),
         "live_median_abs_residual_pct": round(live_mae_pct, 3),
         "holdout_mape": holdout_mape,
+        "holdout_median_ape": (record.metrics or {}).get("median_ape"),
         # A ratio, so the reading does not depend on knowing what a good MAPE is
         # for this catalogue. Above ~1.5 the model is doing materially worse in
         # production than it did on the holdout that got it promoted.
-        "ratio": round(live_mae_pct / holdout_mape, 3) if holdout_mape else None,
+        "ratio": round(live_mae_pct / expected, 3) if expected else None,
         "signed_median_pct": round(sorted(residuals)[len(residuals) // 2], 3),
     }
 
