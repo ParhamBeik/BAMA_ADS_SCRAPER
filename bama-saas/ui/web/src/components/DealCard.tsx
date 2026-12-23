@@ -48,6 +48,8 @@ export interface DealBoard extends Envelope {
   band: string;
   window: DealWindow;
   results: Deal[];
+  /** Why this page was not listed, ready to show; no `window` with it. */
+  detail?: string;
 }
 
 export interface Deal {

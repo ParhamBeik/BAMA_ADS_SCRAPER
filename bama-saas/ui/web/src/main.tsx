@@ -20,7 +20,9 @@ const queryClient = new QueryClient({
       staleTime: 60_000,
       retry: (count, error: unknown) => {
         const status = (error as { status?: number })?.status;
-        if (status && status < 500) return false;
+        // 503 is the server giving up on a slow query. Asking twice more at once
+        // would run the same slow query three times.
+        if (status && (status < 500 || status === 503)) return false;
         return count < 2;
       },
     },

@@ -44,6 +44,13 @@ from apps.core.api import (
     envelope,
 )
 from apps.core.filters import AdFilter, car_scope_q
+from apps.core.limits import (
+    SEARCH_THROTTLES,
+    TOO_DEEP,
+    AdPagination,
+    PageTooDeep,
+    check_depth,
+)
 from apps.core.models import (
     Ad,
     AdVersionPhoto,
@@ -344,6 +351,8 @@ class AdViewSet(viewsets.ReadOnlyModelViewSet):
     """
 
     permission_classes = [AllowAny]
+    throttle_classes = SEARCH_THROTTLES
+    pagination_class = AdPagination
     serializer_class = AdSerializer
     lookup_field = "code"
     filterset_class = AdFilter
@@ -387,7 +396,13 @@ class AdViewSet(viewsets.ReadOnlyModelViewSet):
                 {"detail": f"unknown query parameter(s): {', '.join(unknown)}"},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        return super().list(request, *args, **kwargs)
+        try:
+            return super().list(request, *args, **kwargs)
+        except PageTooDeep:
+            # An answer, not an error: the page exists, this reader is asked to
+            # narrow the list instead. `count` is null because it was not taken.
+            return Response({"count": None, "next": None, "previous": None,
+                             "results": [], "detail": TOO_DEEP})
 
 
 # ---------------------------------------------------------------------------
@@ -791,6 +806,7 @@ DEAL_LISTING_FILTERS = ("transmission", "fuel", "color", "body_type", "condition
 
 @api_view(["GET"])
 @permission_classes([AllowAny])
+@throttle_classes(SEARCH_THROTTLES)
 def deal_scores(request):
     """The board: three bands, freshest first, paginated.
 
@@ -841,6 +857,12 @@ def deal_scores(request):
     if band not in BANDS:
         return Response({"detail": f"band must be one of {', '.join(BANDS)}"},
                         status=status.HTTP_400_BAD_REQUEST)
+
+    try:
+        check_depth(request, offset)
+    except PageTooDeep:
+        return envelope(request, {"count": None, "limit": limit, "offset": offset,
+                                  "band": band, "results": [], "detail": TOO_DEEP})
 
     now = timezone.now()
     window = pricing.deal_window(now=now)
