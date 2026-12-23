@@ -226,7 +226,7 @@ function Facts({ ad, days }: { ad: Ad; days: number | null }) {
     ["کارکرد", ad.mileage == null ? "نامشخص" : ad.mileage === 0 ? "صفر کیلومتر" : `${faCount(ad.mileage)} کیلومتر`],
     ["بدنه", faName(ad.body_status || "نامشخص")],
     ["فروشنده", ad.seller_authenticated ? `${seller}، احراز شده` : seller],
-    [gone ? "در فروش بود" : "در فروش", days == null ? "نامشخص" : days === 0 ? "از امروز" : `${faCount(days)} روز`],
+    [gone ? "در فروش بود" : "در فروش", days == null ? "نامشخص" : days === 0 ? (gone ? "کمتر از یک روز" : "از امروز") : `${faCount(days)} روز`],
   ];
   return <dl className="car-facts">{rows.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>;
 }
@@ -329,7 +329,7 @@ function DaysPart({ ad, days }: { ad: Ad; days: number }) {
   const gone = ad.status === "removed";
   return (
     <div className="car-days">
-      <h2>{days === 0 ? "امروز آگهی شده" : `${faCount(days)} روز در فروش${gone ? " بود" : ""}`}</h2>
+      <h2>{days === 0 ? (gone ? "کمتر از یک روز در فروش بود" : "امروز آگهی شده") : `${faCount(days)} روز در فروش${gone ? " بود" : ""}`}</h2>
       <DaysBar days={days} usual={usual} />
       <p className="soft">
         {usual != null ? <><b className="usual">معمول: {faCount(usual)} روز.</b> نیمی از آگهی‌های این مدل تا آن روز از باما برداشته می‌شوند.</>

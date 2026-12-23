@@ -1846,6 +1846,7 @@ body:has(.front) { background: var(--p-bg); overflow-x: clip; }
 .price-tape figcaption strong { color: var(--p-ink); }
 
 .front > .car-stage { padding-block: 10px clamp(22px, 3vw, 40px); }
+.car-page .empty-action { min-height: 44px; }
 .front.car-page h1 { font-size: clamp(32px, 5vw, 58px); overflow-wrap: anywhere; }
 .car-stage > p { margin: 4px 0 18px; font-size: 18px; color: var(--p-soft); }
 .front .car-back {
