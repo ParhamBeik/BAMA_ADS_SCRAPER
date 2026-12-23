@@ -1,5 +1,6 @@
 /**
- * Account: sign out here or everywhere, the phone number, and the password.
+ * Account: sign out here or everywhere, the phone number, the password, and
+ * deleting the account.
  *
  * A locked-out reader uses /reset-password, which is off until the server has
  * mail settings; until then an operator sets a password in Django admin.
@@ -190,6 +191,8 @@ export function Account() {
         </form>
       </Card>}
 
+      <DeleteCard />
+
       <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
         <DialogContent>
           <DialogHeader>
@@ -286,6 +289,121 @@ function PhoneCard() {
       >
         {field}
       </PhoneCode>
+    </Card>
+  );
+}
+
+/** Delete this account for good, behind a window that lists what goes. */
+function DeleteCard() {
+  const { user, logout, phoneEnabled } = useAuth();
+  const navigate = useNavigate();
+  const [open, setOpen] = useState(false);
+  const [done, setDone] = useState(false);
+  const [password, setPassword] = useState("");
+  const [show, setShow] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const blocked = user?.is_staff
+    ? "حساب مدیر از این صفحه حذف نمی‌شود."
+    : !user?.email && !phoneEnabled
+      ? "حذف این حساب با کد پیامکی تأیید می‌شود و ارسال کد الان خاموش است."
+      : null;
+
+  async function change(next: boolean) {
+    if (busy) return;
+    setOpen(next);
+    setPassword("");
+    setShow(false);
+    setError(null);
+    if (!next && done) {
+      navigate("/");
+      await logout();
+    }
+  }
+
+  async function withPassword(event: FormEvent) {
+    event.preventDefault();
+    if (!password || busy) return;
+    setError(null);
+    setBusy(true);
+    try {
+      await api.del("/api/auth/account/", { password });
+      setDone(true);
+    } catch (err) {
+      setError(err instanceof ApiError && err.status === 429
+        ? "تلاش بیش از حد. یک دقیقه صبر کنید و دوباره تلاش کنید." : phoneErrorText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card title="حذف حساب">
+      <p className="phone-note">
+        {blocked ?? "حساب شما و هرچه در آن ذخیره کرده‌اید برای همیشه پاک می‌شود."}
+      </p>
+      {!blocked && (
+        <div className="account-actions">
+          <Button variant="outline" onClick={() => void change(true)}>حذف حساب</Button>
+        </div>
+      )}
+      <Dialog open={open} onOpenChange={(next) => void change(next)}>
+        <DialogContent className="account-delete" showCloseButton={false}>
+          <DialogHeader>
+            <DialogTitle>{done ? "حساب شما حذف شد" : "حساب حذف شود؟"}</DialogTitle>
+            <DialogDescription>
+              {done
+                ? "حساب و همه چیزهایی که ذخیره کرده بودید پاک شد."
+                : "این کار همان لحظه انجام می‌شود و برگشت ندارد."}
+            </DialogDescription>
+          </DialogHeader>
+          {done ? (
+            <Button className="min-h-11" onClick={() => void change(false)}>رفتن به خانه</Button>
+          ) : (
+            <>
+              <div>
+                <p>این‌ها پاک می‌شود:</p>
+                <ul>
+                  <li>{user?.email ? "ایمیل، گذرواژه" : "شماره موبایل"}
+                    {user?.email && user.phone ? "، شماره موبایل" : ""} و تاریخ‌های ورود شما</li>
+                  <li>آگهی‌های ذخیره‌شده و خودروهایی که دنبال می‌کنید</li>
+                  <li>هشدارهایی که ساخته‌اید یا گرفته‌اید</li>
+                  <li>ورود شما در همه دستگاه‌ها</li>
+                </ul>
+                <p>آگهی‌ها و قیمت‌های سایت سر جای خود می‌مانند.</p>
+              </div>
+              {user?.email ? (
+                <form className="auth-form" onSubmit={withPassword} noValidate>
+                  <FormError message={error} />
+                  <PasswordField
+                    id="delete-password" label="گذرواژه حساب" value={password}
+                    onChange={(value) => { setError(null); setPassword(value); }}
+                    show={show} onToggle={() => setShow((v) => !v)}
+                    autoComplete="current-password" placeholder="گذرواژه حساب"
+                  />
+                  <Button type="submit" variant="destructive" className="min-h-11"
+                          disabled={!password || busy}>
+                    {busy ? "در حال حذف…" : "حذف همیشگی حساب"}
+                  </Button>
+                </form>
+              ) : (
+                <PhoneCode
+                  id="delete" action="حذف همیشگی حساب" own={user?.phone}
+                  send={() => api.post<CodeSent>("/api/auth/account/code/")}
+                  check={async (_, code) => {
+                    await api.del("/api/auth/account/", { sms_code: code });
+                    setDone(true);
+                  }}
+                />
+              )}
+              <Button variant="ghost" className="min-h-11" onClick={() => void change(false)}>
+                انصراف
+              </Button>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
     </Card>
   );
 }

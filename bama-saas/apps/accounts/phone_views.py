@@ -1,4 +1,4 @@
-"""Signing in with a phone code, and managing the number on an account.
+"""Signing in with a phone code, the number on an account, and closing an account.
 
 The rules are in ``phone.py`` and the sender in ``sms.py``; this file only joins
 them to users and sessions.
@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import logging
 
-from django.contrib.auth import login
+from django.contrib.auth import login, logout
 from django.db import IntegrityError, transaction
 from rest_framework import status
 from rest_framework.exceptions import NotFound
@@ -22,6 +22,7 @@ from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from apps.accounts import phone
+from apps.accounts.deletion import delete_account
 from apps.accounts.models import User
 from apps.accounts.serializers import user_payload
 
@@ -35,6 +36,10 @@ REFUSALS = {
                    "این شماره تنها راه ورود به حساب است."),
     "phone_taken": (status.HTTP_409_CONFLICT,
                     "این شماره روی حساب دیگری ثبت شده است."),
+    "staff_account": (status.HTTP_403_FORBIDDEN,
+                      "حساب مدیر از این صفحه حذف نمی‌شود."),
+    "use_password": (status.HTTP_400_BAD_REQUEST,
+                     "برای این حساب گذرواژه را وارد کنید."),
 }
 
 
@@ -52,15 +57,26 @@ def link_purpose(user) -> str:
     return f"link:{user.pk}"
 
 
+def delete_purpose(user) -> str:
+    return f"delete:{user.pk}"
+
+
+def _is_operator(user) -> bool:
+    return user.is_staff or user.is_superuser
+
+
 class PhoneView(APIView):
     """404 while the feature is off, and ``PhoneError`` turned into an answer."""
 
     throttle_classes = [ScopedRateThrottle]
     throttle_scope = "phone_code"
 
+    def available(self, request) -> bool:
+        return phone.enabled()
+
     def initial(self, request, *args, **kwargs):
         super().initial(request, *args, **kwargs)
-        if not phone.enabled():
+        if not self.available(request):
             raise NotFound("Phone sign-in is not switched on.")
 
     def handle_exception(self, exc):
@@ -159,3 +175,48 @@ class PhoneLinkView(PhoneView):
         request.user.save(update_fields=["phone"])
         log.info("phone removed for user %s", request.user.pk)
         return Response(user_payload(request.user))
+
+
+class AccountDeleteCodeView(PhoneView):
+    """Send a deletion code to a phone-only member's own number, never another."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        user = request.user
+        if _is_operator(user):
+            return refuse("staff_account")
+        if user.has_email:
+            return refuse("use_password")
+        return Response({"detail": CODE_SENT,
+                         **phone.request_code(user.phone, delete_purpose(user))})
+
+
+class AccountDeleteView(PhoneView):
+    """Delete the caller's own account, at once and for good.
+
+    Being signed in is not enough: an account with an email proves itself with
+    its password, a phone-only one with a fresh code that does nothing else.
+    """
+
+    permission_classes = [IsAuthenticated]
+    throttle_scope = "password"
+
+    def available(self, request) -> bool:
+        # A password needs no SMS, so an email account can always be deleted.
+        return request.user.has_email or phone.enabled()
+
+    def delete(self, request):
+        user = request.user
+        if _is_operator(user):
+            return refuse("staff_account")
+        if user.has_email:
+            if not user.check_password(_field(request, "password")):
+                return refuse("password_wrong")
+        else:
+            phone.check_code(user.phone, _field(request, "sms_code"), delete_purpose(user))
+        uid = user.pk
+        delete_account(user)
+        logout(request)
+        log.info("account %s deleted by its owner", uid)
+        return Response(status=status.HTTP_204_NO_CONTENT)

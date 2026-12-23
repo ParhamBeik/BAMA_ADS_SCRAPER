@@ -30,7 +30,7 @@ function useCountdown(until: number): number {
   return left;
 }
 
-export function PhoneCode({ id, action, send, check, ready = true, children }: {
+export function PhoneCode({ id, action, send, check, ready = true, own, children }: {
   id: string;
   /** What the last button does: «ورود», «ثبت شماره». */
   action: string;
@@ -38,6 +38,11 @@ export function PhoneCode({ id, action, send, check, ready = true, children }: {
   check: (phone: string, code: string) => Promise<void>;
   /** False holds both steps back until the caller's own fields are filled in. */
   ready?: boolean;
+  /**
+   * The account's own number, masked. Nothing is typed or changed then, and the
+   * full code does not send itself: this is the form that deletes an account.
+   */
+  own?: string;
   children?: ReactNode;
 }) {
   const [phone, setPhone] = useState("");
@@ -88,10 +93,10 @@ export function PhoneCode({ id, action, send, check, ready = true, children }: {
     setError(null);
     setCode(next);
     // The phone's own "fill in the code" suggestion then needs no second tap.
-    if (ready && next.length === CODE_LENGTH && next !== code) void submitCode(next);
+    if (!own && ready && next.length === CODE_LENGTH && next !== code) void submitCode(next);
   }
 
-  const complete = ready && (sent ? code.length === CODE_LENGTH : isMobile(phone));
+  const complete = ready && (sent ? code.length === CODE_LENGTH : Boolean(own) || isMobile(phone));
 
   function onSubmit(event: FormEvent) {
     event.preventDefault();
@@ -101,7 +106,7 @@ export function PhoneCode({ id, action, send, check, ready = true, children }: {
   return (
     <form className="auth-form phone-code" onSubmit={onSubmit} noValidate>
       <FormError message={error} />
-      {!sent && (
+      {!sent && !own && (
         <label className="auth-field" htmlFor={`${id}-number`}>
           <span>شماره موبایل</span>
           <input
@@ -115,7 +120,7 @@ export function PhoneCode({ id, action, send, check, ready = true, children }: {
       {sent && (
         <>
           <p id={`${id}-sent`} className="phone-note">
-            کد {faName(CODE_LENGTH)} رقمی به {showPhone(phone)} پیامک شد. آن را اینجا بنویسید.
+            کد {faName(CODE_LENGTH)} رقمی به {own ? <bdi dir="ltr">{faName(own)}</bdi> : showPhone(phone)} پیامک شد. آن را اینجا بنویسید.
           </p>
           <label className="auth-field" htmlFor={`${id}-code`}>
             <span>کد پیامک‌شده</span>
@@ -130,13 +135,16 @@ export function PhoneCode({ id, action, send, check, ready = true, children }: {
             {left > 0
               ? <span>ارسال دوباره تا {faName(left)} ثانیه دیگر</span>
               : <button type="button" onClick={ask} disabled={busy || !ready}>ارسال کد تازه</button>}
-            <button type="button" onClick={() => { setSent(false); setCode(""); setError(null); }}>
-              تغییر شماره
-            </button>
+            {!own && (
+              <button type="button"
+                      onClick={() => { setSent(false); setCode(""); setError(null); }}>
+                تغییر شماره
+              </button>
+            )}
           </div>
         </>
       )}
-      <button className="primary auth-submit" type="submit" disabled={!complete || busy}>
+      <button className={`primary auth-submit${own && sent ? " danger-submit" : ""}`} type="submit" disabled={!complete || busy}>
         {busy ? "کمی صبر کنید…" : sent ? action : "ارسال کد"}
       </button>
     </form>

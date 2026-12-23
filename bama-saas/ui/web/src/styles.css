@@ -1878,3 +1878,7 @@ body:has(.legal) { background: var(--p-bg); }
 .auth-field .auth-icon-button { width: 44px; height: 44px; inset-inline-end: 2px; }
 .phone-note a, .auth-footer a, .auth-inline-link { padding-block: 13px; }
 .phone-note + .phone-code { margin-top: 16px; }
+.account-delete { max-height: calc(100dvh - 32px); overflow-y: auto; font-size: 16px; line-height: 1.8; }
+.account-delete ul { margin: 4px 0 10px; padding-inline-start: 22px; list-style: disc; }
+.account-delete p { margin: 0; }
+.auth-submit.danger-submit { border-color: var(--down); background: var(--down); }

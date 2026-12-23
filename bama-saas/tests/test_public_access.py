@@ -30,7 +30,7 @@ OPEN = {
 MEMBER = {
     "markets", "movers", "turnover", "arrivals", "distribution",
     "auth-logout", "auth-logout-everywhere", "auth-password",
-    "auth-phone-link-code", "auth-phone-link",
+    "auth-phone-link-code", "auth-phone-link", "auth-account", "auth-account-code",
     "favorite-list", "favorite-detail", "watchlist-list", "watchlist-detail",
     "watchlist-digest", "alert-rule-list", "alert-rule-detail", "alert-list",
     "alert-detail", "alert-mark-read", "alert-unread-count",

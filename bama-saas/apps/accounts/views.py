@@ -17,7 +17,6 @@ import logging
 from django.conf import settings
 from django.contrib.auth import authenticate, login, logout, update_session_auth_hash
 from django.contrib.auth.password_validation import validate_password
-from django.contrib.sessions.models import Session
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError
 from django.db.models import Subquery
@@ -32,6 +31,7 @@ from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from apps.accounts import password_reset, phone
+from apps.accounts.deletion import end_sessions
 from apps.accounts.digest import DIGEST_CAP, _digest_row, _digest_trends
 from apps.accounts.models import AlertDelivery, AlertRule, Favorite, User, Watchlist
 from apps.accounts.serializers import (
@@ -179,22 +179,12 @@ def _blacklist_tokens(user) -> int | None:
 
 
 class LogoutEverywhereView(APIView):
-    """Drop every session this user holds, on every device.
-
-    Django keys sessions by an opaque id with no user column, so the only way to
-    find them is to decode each unexpired one. That is affordable here precisely
-    because this is a small single-operator deployment.
-    """
+    """Drop every session this user holds, on every device."""
 
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
-        uid = str(request.user.pk)
-        killed = 0
-        for row in Session.objects.filter(expire_date__gte=timezone.now()).iterator():
-            if row.get_decoded().get("_auth_user_id") == uid:
-                row.delete()
-                killed += 1
+        killed = end_sessions(request.user)
         tokens_revoked = _blacklist_tokens(request.user)
         logout(request)
         return Response({"sessions_ended": killed, "tokens_revoked": tokens_revoked})
