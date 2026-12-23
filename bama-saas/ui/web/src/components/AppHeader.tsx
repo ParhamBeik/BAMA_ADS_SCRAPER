@@ -260,7 +260,9 @@ export function AuthHeader({
   label: string;
 }) {
   return (
-    <div className="absolute inset-x-0 top-0 z-30 flex justify-end gap-2 p-4">
+    // Only as wide as its buttons: a full-width strip would cover the brand
+    // link beneath it on a phone and swallow the tap.
+    <div className="absolute end-0 top-0 z-30 flex gap-1 p-3 lg:gap-2 lg:p-4">
       <ThemeToggle alwaysShow />
       {/* On a phone the brand above the form is this link, and there is no room
           beside it for a second one. */}
