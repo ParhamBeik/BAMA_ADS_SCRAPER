@@ -15,15 +15,18 @@ from apps.core.pricing import (
     price_set_rows,
     scorable_rows,
 )
-from apps.core.quality import NEW, condition_band, without_cohort_outliers
+from apps.core.quality import NEW, condition_band, plate_class, without_cohort_outliers
 
-RANGE_KEYS = ("p10", "p25", "median", "p75", "p90", "width_pct", "wide", "clusters",
+RANGE_KEYS = ("count", "p10", "p25", "median", "p75", "p90", "width_pct", "wide", "clusters",
               "old_price_pct", "old_price_days")
 
 
 def _summary(rows: list[dict]) -> dict:
-    prices = [row["current_price"] for row in rows]
-    dist = peer_distribution(prices, set_at=[row["price_set_at"] for row in rows])
+    # Free-zone and taxi cars are listed and counted but do not set the range,
+    # the same split the fair value makes; unless nothing else is on sale.
+    priced = [row for row in rows if not row["plate"]] or rows
+    prices = [row["current_price"] for row in priced]
+    dist = peer_distribution(prices, set_at=[row["price_set_at"] for row in priced])
     return {
         "count": len(rows),
         "thin": len(prices) < MIN_PEERS,
@@ -54,12 +57,13 @@ def model_exploration(model_id: int, *, variant_id: int | None = None,
     base = price_set_rows(without_cohort_outliers(scorable_rows())).filter(model_id=model_id)
     fields = ("code", "title", "current_price", "variant_id", "variant__name_fa",
               "year_jalali", "mileage", "body_status", "city_id", "city__name_fa",
-              "publish_at", "last_seen_at", "price_set_at")
+              "publish_at", "last_seen_at", "price_set_at", "description")
     national = list(base.values(*fields))
     # 0 km is a mileage choice, not a body condition: such a car has no paint
     # by definition, and its peers are other 0 km cars. Body condition only
     # describes, and only filters, used cars.
     for row in national:
+        row["plate"] = plate_class(row.pop("description"))
         row["condition_band"] = None if row["mileage"] == 0 else condition_band(row["body_status"])
     if condition == NEW:  # pre-2026-10-13 links
         condition, mileage_min, mileage_max = None, 0, 0

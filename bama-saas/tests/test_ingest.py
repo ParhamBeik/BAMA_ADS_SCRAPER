@@ -1508,6 +1508,31 @@ def test_an_absurd_price_is_flagged_on_too_few_peers_to_quote(catalog):
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("peers", [5, 12])
+def test_a_zero_too_many_is_flagged_but_a_dear_car_is_not(catalog, peers):
+    """Five peers are too few for the high-outlier rule; twelve trip it first."""
+    from apps.core import pricing
+    from apps.core.quality import FLAG_PRICE_IMPLAUSIBLE
+
+    for i in range(peers):
+        _ad(catalog, f"norm{i:04d}", NOW, price=2_300_000_000 + i)
+    typo = _ad(catalog, "tenfold1", NOW, price=26_000_000_000)
+    dear = _ad(catalog, "dearcar1", NOW, price=11_500_000_000)
+
+    pricing.flag_high_outliers()
+    assert pricing.flag_suspects()["implausible"] == 1
+    for ad in (typo, dear):
+        ad.refresh_from_db()
+    assert FLAG_PRICE_IMPLAUSIBLE in typo.cohort_flags
+    assert FLAG_PRICE_IMPLAUSIBLE not in dear.cohort_flags
+
+    # Corrected by the seller: the warning goes on the next pass.
+    Ad.objects.filter(code=typo.code).update(current_price=2_600_000_000)
+    pricing.flag_high_outliers()
+    assert pricing.flag_suspects()["implausible"] == 0
+
+
+@pytest.mark.django_db
 def test_a_dollar_amount_is_flagged_even_with_nothing_to_compare_it_to(catalog):
     """A Mercedes at 40,000,000 toman was live with one ad in its group."""
     from apps.core import pricing

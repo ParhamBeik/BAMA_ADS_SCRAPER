@@ -129,8 +129,16 @@ class AdSerializer(serializers.ModelSerializer):
 class AdListSerializer(AdSerializer):
     """The grid payload; full prose belongs to the detail endpoint."""
 
+    # A wide, low-confidence price range for a car with few comparable ads, set
+    # on the page's rows by the view. Null for a car priced normally.
+    price_range = serializers.SerializerMethodField()
+
+    def get_price_range(self, obj) -> dict | None:
+        return getattr(obj, "price_range", None)
+
     class Meta(AdSerializer.Meta):
-        fields = tuple(field for field in AdSerializer.Meta.fields if field != "description")
+        fields = (*(field for field in AdSerializer.Meta.fields if field != "description"),
+                  "price_range")
 
 
 class NotifierSettingsSerializer(serializers.ModelSerializer):
