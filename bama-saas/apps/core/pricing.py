@@ -35,7 +35,7 @@ from statistics import median
 from django.conf import settings
 from django.core.cache import cache
 from django.db import transaction
-from django.db.models import OuterRef, Subquery, Value
+from django.db.models import OuterRef, Q, Subquery, Value
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
@@ -56,6 +56,7 @@ from apps.core.quality import (
     condition_band,
     exclude_unclear_price,
     peer_band,
+    plate_class,
     red_flags,
     verified,
     verified_by_ad,
@@ -76,13 +77,23 @@ TIER_ORDER = ("insufficient", "low", "medium", "high")
 # nothing: two prices are not a range.
 MIN_RANGE_PEERS = 3
 
-# Peers are like for like: same model, trim, model year and condition band.
+# A price range that must be read with care, and says so. All measured on 22,300
+# held-out ads (2026-12-23): the low-confidence ranges below contained the real
+# ask 88% of the time and the ordinary P10-P90 81%.
+SPREAD_RANGE_PCT = 35.0   # P10-P90 wider than this share of the median
+OLD_CAR_YEAR = 1385       # older cars differ more by upkeep than by trim or km
+# Each side reaches at least this far from the median, by how few cars there are.
+RANGE_REACH = ((1, 0.25), (2, 0.20), (MIN_PEERS - 1, 0.15))
+RANGE_REACH_WEAK = 0.25   # old cars, and groups borrowed from the next year
+
+# Peers are like for like: same model, trim, model year, condition band and kind
+# of number plate (`quality.plate_class`).
 # Mileage differs and is adjusted for. One rung on purpose: the ladder used to
 # widen to "same model, any year" when a group was thin, so a 1395 car was
 # priced against 1403s and 21% of the deal board was judged that way
 # (production, 2026-10-12). A thin group now says it is thin instead.
 PEER_LADDER = (
-    ("exact", ("model_id", "variant_id", "year_jalali", "condition_band")),
+    ("exact", ("model_id", "variant_id", "year_jalali", "condition_band", "plate")),
 )
 
 # A widened comparison cannot claim more confidence than this however many cars
@@ -500,7 +511,7 @@ def cap_confidence(label: str, basis: str) -> str:
     return label if TIER_ORDER.index(label) <= TIER_ORDER.index(cap) else cap
 
 
-def strict_peers(*, model_id: int, variant_id, year_jalali, band) -> list[tuple]:
+def strict_peers(*, model_id: int, variant_id, year_jalali, band, plate: str = "") -> list[tuple]:
     """Every like-for-like peer of a car, however few.
 
     ``(price, mileage, band, last_seen_at, price_set_at, code)`` tuples, the
@@ -513,10 +524,100 @@ def strict_peers(*, model_id: int, variant_id, year_jalali, band) -> list[tuple]
     rows = (price_set_rows(without_cohort_outliers(scorable_rows()))
             .filter(model_id=model_id, variant_id=variant_id, year_jalali=year_jalali)
             .values_list("current_price", "mileage", "last_seen_at", "price_set_at", "code",
-                         "body_status"))
+                         "body_status", "description"))
     return [(price, mileage, band, seen, set_at, code)
-            for price, mileage, seen, set_at, code, status in rows
-            if peer_band(status, mileage) == band]
+            for price, mileage, seen, set_at, code, status, text in rows
+            if peer_band(status, mileage) == band and plate_class(text) == plate]
+
+
+def price_range(prices: list[int], *, year_jalali: int, near_year: bool = False) -> dict | None:
+    """The range a car like these should ask, and how far to trust it.
+
+    P10-P90 of the comparable cars, stretched to a minimum reach when there are
+    few of them, because three cars that happen to agree are not a tight market.
+    ``confidence`` is ``low`` with the ``reasons``, else ``normal``. ``None``
+    without a single comparable car: no range is invented.
+    """
+    if not prices:
+        return None
+    mid = statistics.median(prices)
+    low, high = percentile(prices, 10), percentile(prices, 90)
+    old = year_jalali < OLD_CAR_YEAR
+    reasons = [name for name, hit in (
+        ("near_year", near_year),
+        ("few_peers", len(prices) < MIN_PEERS),
+        ("wide_spread", (high - low) / mid * 100 > SPREAD_RANGE_PCT),
+        ("old_car", old),
+    ) if hit]
+    reach = (RANGE_REACH_WEAK if near_year or old
+             else next((r for n, r in RANGE_REACH if len(prices) <= n), 0.0))
+    return {
+        "low": int(min(low, mid * (1 - reach))),
+        "high": int(max(high, mid * (1 + reach))),
+        "count": len(prices),
+        "confidence": "low" if reasons else "normal",
+        "reasons": reasons,
+    }
+
+
+def price_ranges(ads: Iterable[Ad]) -> dict[str, dict]:
+    """``{code: price_range}`` for ads whose group may be too thin to score.
+
+    A group of MIN_PEERS or more is read whole, like the fair value. A thinner
+    one leaves out the car itself, or a lone car would be judged by its own ask.
+    With no other car at all it borrows the same trim, condition and plate from
+    the year before and after: 8.4% median error on held-out ads, against 7.9%
+    for one car of the same year, so it is a range only and never a fair value.
+    """
+    ads = [a for a in ads if None not in (a.model_id, a.variant_id, a.year_jalali)]
+    where = Q(pk__in=[])
+    for m, v, y in {(a.model_id, a.variant_id, a.year_jalali) for a in ads}:
+        where |= Q(model_id=m, variant_id=v, year_jalali__range=(y - 1, y + 1))
+    groups: dict[tuple, list[dict]] = defaultdict(list)
+    if ads:
+        for r in without_cohort_outliers(scorable_rows()).filter(where).values(
+                "code", "model_id", "variant_id", "year_jalali", "current_price", "mileage",
+                "body_status", "description", "listing_fingerprint", "reposted_from_id"):
+            groups[(r["model_id"], r["variant_id"], r["year_jalali"],
+                    peer_band(r["body_status"], r["mileage"]),
+                    plate_class(r["description"]))].append(r)
+
+    out = {}
+    for ad in ads:
+        def group(year, ad=ad):
+            return groups.get((ad.model_id, ad.variant_id, year,
+                               peer_band(ad.body_status, ad.mileage),
+                               plate_class(ad.description)), [])
+
+        def others(rows, ad=ad):
+            return [r for r in rows if not (
+                r["code"] in (ad.code, ad.reposted_from_id) or r["reposted_from_id"] == ad.code
+                or ad.listing_fingerprint and r["listing_fingerprint"] == ad.listing_fingerprint)]
+
+        same = group(ad.year_jalali)
+        rows = same if len(same) >= MIN_PEERS else others(same)
+        near = not rows
+        if near:
+            rows = others(group(ad.year_jalali - 1) + group(ad.year_jalali + 1))
+        found = price_range([r["current_price"] for r in rows],
+                            year_jalali=ad.year_jalali, near_year=near)
+        if found:
+            out[ad.code] = {**found, "codes": [r["code"] for r in rows]}
+    return out
+
+
+def low_confidence_ranges(ads: Iterable[Ad]) -> dict[str, dict]:
+    """The wide ranges a page of listings should label, and nothing else.
+
+    Scored ads carry theirs on the score row; only the rest are looked up live.
+    """
+    ads = list(ads)
+    stored = {ad_id: components.get("price_range") for ad_id, components in
+              DealScoreCache.objects.filter(ad_id__in=[a.code for a in ads])
+              .values_list("ad_id", "components")}
+    found = {**stored, **price_ranges(a for a in ads if a.code not in stored)}
+    return {code: {k: v for k, v in r.items() if k != "codes"} for code, r in found.items()
+            if r and r["confidence"] == "low"}
 
 
 # Sellers quote round numbers, so the most *common* asking price is a real
@@ -575,19 +676,23 @@ def fair_price(code: str) -> dict:
         return {"code": code, "available": False, "reason": "missing_model_or_price"}
 
     band = peer_band(ad.body_status, ad.mileage)
+    plate = plate_class(ad.description)
     peers = strict_peers(model_id=ad.model_id, variant_id=ad.variant_id,
-                         year_jalali=ad.year_jalali, band=band)
+                         year_jalali=ad.year_jalali, band=band, plate=plate)
     basis = "exact" if peers else "none"
     baseline = cohort_baseline(peers)
     if baseline is None:
         prices = [p for p, *_ in peers]
         set_at = [t[4] for t in peers]
-        if len(prices) < MIN_RANGE_PEERS:
+        wide = price_ranges([ad]).get(code)
+        if wide is None:
             return {
                 "code": code, "available": False, "reason": "insufficient_peers",
                 "asking": ad.current_price, "peer_count": len(peers),
                 "min_peers": MIN_RANGE_PEERS, "basis": basis, "condition_band": band,
+                "plate": plate, "price_range": None,
             }
+        codes = wide.pop("codes")
         # A thin group still has a range, but too few cars for a fair value or a
         # verdict. The ads it came from are listed so "based on 5 ads" can be
         # checked rather than trusted.
@@ -597,8 +702,10 @@ def fair_price(code: str) -> dict:
             "verdict": "unknown", "basis": basis, "components": [],
             "peer_count": len(peers), "confidence": "insufficient",
             "condition_band": band, "distribution": peer_distribution(prices, set_at=set_at),
-            "position_pct": position_pct(prices, ad.current_price),
-            "peers": [c for *_, c in peers],
+            "position_pct": (position_pct(prices, ad.current_price)
+                             if len(prices) >= MIN_RANGE_PEERS else None),
+            "peers": codes if len(prices) < MIN_RANGE_PEERS else [c for *_, c in peers],
+            "plate": plate, "price_range": wide,
         }
 
     # No condition haircut: every peer already shares this car's band, so the
@@ -682,6 +789,8 @@ def fair_price(code: str) -> dict:
         # "Cheaper than 72% of comparable cars" is the sentence people actually
         # want, and it needs no arithmetic from the reader.
         "position_pct": position_pct(prices, ad.current_price),
+        "plate": plate,
+        "price_range": price_range(prices, year_jalali=ad.year_jalali),
     }
 
 
@@ -808,9 +917,10 @@ def flag_high_outliers(*, model_id: int | None = None) -> dict:
 
     cohorts: dict = defaultdict(list)
     for r in base.values("code", "model_id", "variant_id", "year_jalali",
-                         "current_price", "cohort_flags"):
+                         "current_price", "cohort_flags", "description"):
         if r["model_id"] is not None and r["year_jalali"] is not None:
-            cohorts[(r["model_id"], r["variant_id"], r["year_jalali"])].append(r)
+            cohorts[(r["model_id"], r["variant_id"], r["year_jalali"],
+                     plate_class(r.pop("description")))].append(r)
 
     def without_high(row):
         return Ad(code=row["code"],
@@ -867,6 +977,10 @@ INSTALLMENT_MAX_RATIO = 0.8
 # placeholder, a deposit or a dropped zero; between it and 0.5 they were real
 # crashed, free-zone or worn-out cars.
 IMPLAUSIBLE_MAX_RATIO = 0.2
+# The same at the other end: a zero too many. Measured 2026-12-23 on live ads:
+# 18 likely typos asked 5.8 to 14 times their group's median, the dearest real
+# car (a 2025 Genesis filed under 1392) 5.1 times.
+IMPLAUSIBLE_MIN_RATIO_HIGH = 5.5
 # A fifth of the median is too far off to need the fair-price minimum: a 0 km
 # Changan with six peers asked 2% of their median and carried no warning.
 IMPLAUSIBLE_MIN_PEERS = 4
@@ -881,12 +995,14 @@ IMPLAUSIBLE_FLOOR = 100_000_000
 def implausible_price(price: int, peer_median: float | None) -> bool:
     """True when ``price`` cannot be what this car costs.
 
-    Dollar amounts, dropped zeros, deposits and placeholders. One rule for the
+    Dollar amounts, dropped or added zeros, deposits and placeholders. One rule for the
     listings (``flag_suspects``) and the price model's training rows, so an ad
     the site refuses to show is never one the model is taught or graded on.
     """
     return (price < IMPLAUSIBLE_FLOOR
-            or bool(peer_median) and price < IMPLAUSIBLE_MAX_RATIO * peer_median)
+            or bool(peer_median) and not (
+                IMPLAUSIBLE_MAX_RATIO * peer_median <= price
+                <= IMPLAUSIBLE_MIN_RATIO_HIGH * peer_median))
 
 # A car this far from its own group's median, outside its P10-P90, with an
 # ordinary odometer for its group, and sitting inside another trim's or year's
@@ -902,26 +1018,33 @@ def flag_suspects(*, model_id: int | None = None) -> dict:
     Idempotent and self-clearing, like ``flag_high_outliers``: a flag set when
     the peers looked one way is removed when they no longer support it.
     """
-    base = scorable_rows().filter(has_high_outlier=False)
+    base = scorable_rows()
     if model_id is not None:
         base = base.filter(model_id=model_id)
     rows = list(base.values("code", "model_id", "variant_id", "year_jalali",
-                            "body_status", "mileage", "current_price", "cohort_flags"))
+                            "body_status", "mileage", "current_price", "cohort_flags",
+                            "description"))
 
     cohorts: dict = defaultdict(list)
     for r in rows:
         r["band"] = peer_band(r["body_status"], r["mileage"])
-        cohorts[(r["model_id"], r["variant_id"], r["year_jalali"])].append(r["current_price"])
+        # Same trim and year, and the same kind of plate: a free-zone car is not
+        # a national one with a deposit in the price box.
+        r["cohort"] = (r["model_id"], r["variant_id"], r["year_jalali"],
+                       plate_class(r.pop("description")))
+        # A high outlier is judged here too, but never helps set the median.
+        r["high"] = FLAG_OUTLIER_HIGH in (r["cohort_flags"] or [])
+        if not r["high"]:
+            cohorts[r["cohort"]].append(r["current_price"])
     medians = {k: median(v) for k, v in cohorts.items() if len(v) >= MIN_PEERS}
     thin_medians = {k: median(v) for k, v in cohorts.items() if len(v) >= IMPLAUSIBLE_MIN_PEERS}
 
     # Instalment: cheap first, then read text only for those few rows.
     cheap = {r["code"] for r in rows
-             if (m := medians.get((r["model_id"], r["variant_id"], r["year_jalali"])))
+             if (m := medians.get(r["cohort"]))
              and r["current_price"] < INSTALLMENT_MAX_RATIO * m}
     implausible = {r["code"] for r in rows
-                   if implausible_price(r["current_price"], thin_medians.get(
-                       (r["model_id"], r["variant_id"], r["year_jalali"])))}
+                   if implausible_price(r["current_price"], thin_medians.get(r["cohort"]))}
     installment = {
         code for code, title, description in
         Ad.objects.filter(code__in=cheap).values_list("code", "title", "description")
@@ -931,8 +1054,8 @@ def flag_suspects(*, model_id: int | None = None) -> dict:
     unpriced = installment | implausible
     groups: dict = defaultdict(list)
     for r in rows:
-        if r["code"] not in unpriced:
-            groups[(r["model_id"], r["variant_id"], r["year_jalali"], r["band"])].append(r)
+        if r["code"] not in unpriced and not r["high"]:
+            groups[(*r["cohort"], r["band"])].append(r)
     stats = {}
     for key, peers in groups.items():
         if len(peers) < MIN_PEERS:
@@ -947,7 +1070,7 @@ def flag_suspects(*, model_id: int | None = None) -> dict:
         }
     by_model_band: dict = defaultdict(list)
     for key in stats:
-        by_model_band[(key[0], key[3])].append(key)
+        by_model_band[(key[0], *key[3:])].append(key)
 
     misfiled = set()
     for key, peers in groups.items():
@@ -961,7 +1084,7 @@ def flag_suspects(*, model_id: int | None = None) -> dict:
                     or km is None or not own["km"][0] <= km <= own["km"][1]):
                 continue
             if any(stats[o]["p25"] <= price <= stats[o]["p75"]
-                   for o in by_model_band[(key[0], key[3])] if o != key):
+                   for o in by_model_band[(key[0], *key[3:])] if o != key):
                 misfiled.add(r["code"])
 
     changed = []
@@ -1085,7 +1208,8 @@ def assess_deals(rows: list[dict], *, now, market=None) -> dict[str, dict]:
 
     groups: dict = defaultdict(list)
     for r in rows:
-        groups[(r["model_id"], r["variant_id"], r["year_jalali"], r["condition_band"])].append(r)
+        groups[(r["model_id"], r["variant_id"], r["year_jalali"], r["condition_band"],
+                r.get("plate", ""))].append(r)
 
     out: dict[str, dict] = {}
     for peers in groups.values():
@@ -1326,12 +1450,13 @@ def _compute_deal_scores(*, model_id: int | None = None,
     rows = list(base.values(
         "code", "model_id", "variant_id", "year_jalali",
         "current_price", "first_seen_at", "last_seen_at", "mileage",
-        "cohort_flags", "body_status", "price_set_at", "reposted_from_id",
+        "cohort_flags", "body_status", "price_set_at", "reposted_from_id", "description",
     ))
     for r in rows:
         # "unknown" rather than None so the ladder does not skip the row: an
         # unrecognised condition is a peer group of its own (see strict_peers).
         r["condition_band"] = peer_band(r["body_status"], r["mileage"]) or "unknown"
+        r["plate"] = plate_class(r.pop("description"))
     inherit_repost_price_dates(rows)
     now = timezone.now()
     verdicts = assess_deals(rows, now=now, market=market or market_ratio())
@@ -1363,7 +1488,7 @@ def _compute_deal_scores(*, model_id: int | None = None,
     built: dict[tuple[str, tuple], tuple | None] = {}
 
     def cohort_for(basis: str, key: tuple):
-        """``(baseline, spread)`` for one group, computed once and reused.
+        """``(baseline, spread, range)`` for one group, computed once and reused.
 
         The baseline is built from unflagged peers, but every peer is still
         scored against it. Both halves matter: an outlier that helps set the
@@ -1383,10 +1508,9 @@ def _compute_deal_scores(*, model_id: int | None = None,
         )
         result = None
         if baseline is not None:
-            result = (baseline, dispersion(
-                [r["current_price"] for r in baseline_rows if r["current_price"]],
-                baseline.base,
-            ))
+            prices = [r["current_price"] for r in baseline_rows if r["current_price"]]
+            result = (baseline, dispersion(prices, baseline.base),
+                      price_range(prices, year_jalali=peers[0]["year_jalali"]))
         built[(basis, key)] = result
         return result
 
@@ -1404,7 +1528,7 @@ def _compute_deal_scores(*, model_id: int | None = None,
                 break
         if found is None:
             continue
-        basis, baseline, spread = found
+        basis, baseline, spread, asks = found
         flags = set(r["cohort_flags"] or [])
         if FLAG_SUSPECT_INSTALLMENT in flags:
             # A down payment is not a deal, and no verdict on it means anything.
@@ -1497,6 +1621,8 @@ def _compute_deal_scores(*, model_id: int | None = None,
                 "body_status": r["body_status"],
                 "condition_band": band,
                 "suspect_misfiled": FLAG_SUSPECT_MISFILED in flags,
+                # Only when it needs a label; most groups are tight.
+                **({"price_range": asks} if asks and asks["confidence"] == "low" else {}),
                 "price_age_days": (now - r["price_set_at"]).days if r["price_set_at"] else None,
                 **verdicts.get(r["code"], {"deal_status": None}),
                 "condition_adjustment": adjusted.band_adjustment,

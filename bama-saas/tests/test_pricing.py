@@ -35,6 +35,7 @@ from apps.core.quality import (
     STRUCTURAL,
     condition_band,
     condition_discounted,
+    plate_class,
     price_basis_unclear,
     red_flags,
 )
@@ -731,6 +732,72 @@ def test_fair_price_refuses_a_thin_cohort_rather_than_guessing(catalog):
 
     assert result["available"] is False
     assert result["reason"] == "insufficient_peers"
+
+
+@pytest.mark.parametrize("text,plate", [
+    ("صفر خشک، پلاک منطقه آزاد انزلی", "free_zone"),
+    ("پلاك اروند دائم، بدون رنگ", "free_zone"),
+    ("تاکسی گردشی مدل ۹۶ سالم", "taxi"),
+    ("معاوضه با خودروی منطقه آزاد", ""),
+    ("پلاک زرد عمومی، تاکسی نیست", ""),
+    ("کولر دو منطقه‌ای، تهران منطقه ۲۲، پلاک ملی", ""),
+    ("قاب پلاک ارسی اورجینال", ""),
+    ("معاوضه دارم بادنا..سورن پلاس...شاهین..منطقه ازاد", ""),
+    ("سهل انگاری راننده تاکسی، درب تاکسی به درب سمت راننده خورده", ""),
+    (None, ""),
+])
+def test_plate_class_reads_this_car_not_another_one(text, plate):
+    assert plate_class(text) == plate
+
+
+@pytest.mark.django_db
+def test_free_zone_cars_do_not_set_the_price_of_national_ones(catalog):
+    """Same trim, year and condition, but a plate that costs 40% less: ten of
+    each used to be one group with a median neither kind of car asks."""
+    for i in range(10):
+        make_ad(catalog, f"nation{i:02d}", price=2_000_000_000 + i * 1_000_000)
+        make_ad(catalog, f"freezo{i:02d}", price=1_100_000_000 + i * 1_000_000)
+    Ad.objects.filter(code__startswith="freezo").update(description="پلاک منطقه آزاد ارس")
+
+    FP.compute_deal_scores()
+
+    medians = dict(DealScoreCache.objects.values_list("ad_id", "peer_median"))
+    assert medians["nation00"] > 2_000_000_000 > 1_200_000_000 > medians["freezo00"]
+    national, free = FP.fair_price("nation00"), FP.fair_price("freezo00")
+    assert (national["peer_count"], free["peer_count"]) == (10, 10)
+    assert national["price_range"]["confidence"] == "normal"
+    assert free["plate"] == "free_zone"
+
+
+@pytest.mark.django_db
+def test_few_comparable_cars_give_a_wide_range_marked_low_confidence(catalog, api_client):
+    make_ad(catalog, "rare0001", price=5_000_000_000)
+    make_ad(catalog, "rare0002", price=1_000_000_000)
+
+    result = FP.fair_price("rare0001")
+
+    # One other car, so its ask +-25%; the car's own ask never enters.
+    assert result["fair_value"] is None and result["distribution"] == {}
+    assert result["price_range"] == {
+        "low": 750_000_000, "high": 1_250_000_000, "count": 1,
+        "confidence": "low", "reasons": ["few_peers"],
+    }
+    rows = {r["code"]: r for r in api_client.get("/api/ads/").json()["results"]}
+    assert rows["rare0001"]["price_range"] == result["price_range"]
+
+
+@pytest.mark.django_db
+def test_a_lone_car_borrows_the_next_years_cars_for_a_range_only(catalog):
+    make_ad(catalog, "lone1400", price=1_000_000_000, year=1400)
+    for i in range(12):
+        make_ad(catalog, f"next{i:04d}", price=1_200_000_000, year=1401)
+
+    result = FP.fair_price("lone1400")
+
+    assert result["fair_value"] is None and result["verdict"] == "unknown"
+    assert result["price_range"]["reasons"] == ["near_year"]
+    assert result["price_range"]["low"] == 900_000_000
+    assert result["price_range"]["high"] == 1_500_000_000
 
 
 @pytest.mark.django_db

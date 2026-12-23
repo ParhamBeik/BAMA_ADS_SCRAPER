@@ -31,7 +31,7 @@ from django.conf import settings
 from django.utils import timezone
 
 from apps.core.models import Ad, ListingEpisode, Model
-from apps.core.quality import exclude_unclear_price, peer_band, verified
+from apps.core.quality import exclude_unclear_price, peer_band, plate_class, verified
 from apps.ml import features, metrics, registry
 from apps.ml.models import MLModel, ReviewDecision
 
@@ -187,7 +187,7 @@ def live_peer_bands(rows: list[dict]) -> dict[str, tuple[float, float, float]]:
     """``{code: (p10, median, p90)}`` of each car's peers on the day it was posted.
 
     The same comparison the live site makes (`pricing.compute_deal_scores`):
-    same model, trim, year and condition band, cars still for sale at that
+    same model, trim, year, condition band and plate, cars still for sale at that
     moment, at least ``MIN_PEERS`` of them. An ad without that many is absent,
     exactly as it gets no learned price in production.
 
@@ -208,7 +208,8 @@ def live_peer_bands(rows: list[dict]) -> dict[str, tuple[float, float, float]]:
     bands: dict[str, tuple[float, float, float]] = {}
     for r in sorted(rows, key=lambda r: r["publish_at"]):
         key = (r["model_id"], r["variant_id"], r["year_jalali"],
-               peer_band(r.get("body_status"), r.get("mileage")) or "unknown")
+               peer_band(r.get("body_status"), r.get("mileage")) or "unknown",
+               r.get("plate", ""))
         if None in key or not r["current_price"]:
             continue
         now = r["publish_at"]
@@ -270,6 +271,12 @@ def train_price() -> dict:
     import numpy as np
 
     rows = _rows(_population(), extra_fields=("removed_at", "status"))
+    # Streamed, so ~200k descriptions are never all in memory for one word each.
+    plates = {code: plate for code, text in
+              _population().order_by().values_list("code", "description").iterator()
+              if (plate := plate_class(text))}
+    for r in rows:
+        r["plate"] = plates.get(r["code"], "")
     bands = live_peer_bands(rows)
     peered = [r for r in rows if r["code"] in bands]
     rows = [r for r in peered

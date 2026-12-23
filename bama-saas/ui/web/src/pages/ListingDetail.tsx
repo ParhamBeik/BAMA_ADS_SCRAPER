@@ -3,9 +3,9 @@ import { useMlEnabled } from "../auth";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, ApiError } from "../api";
-import { Async, BamaLink, FLAG_LABEL, Fa, ListingActions, PriceBar, PriceVerdict, Provenance, RangeNotes, HowWeKnow } from "../ui";
+import { Async, BamaLink, FLAG_LABEL, Fa, ListingActions, LowConfidenceRange, PriceBar, PriceVerdict, Provenance, RangeNotes, HowWeKnow } from "../ui";
 import { bothDates, fa, faDate, modelYear, num, pct, toman, tooLow, trimNote } from "../format";
-import type { Basis, Distribution, Verdict } from "../ui";
+import type { Basis, Distribution, PriceRange, Verdict } from "../ui";
 import { verdictNote, type Deal } from "../components/DealCard";
 import { FollowButton } from "../components/FollowButton";
 import { qs } from "../filters";
@@ -73,6 +73,9 @@ type FairPrice = {
   peer_count?: number;
   cohort_stale?: boolean;
   distribution?: Distribution;
+  price_range?: PriceRange | null;
+  /** A free-zone or taxi plate is compared only with its own kind. */
+  plate?: "" | "free_zone" | "taxi";
   /** Codes of the peers, sent only for a thin group so it can be checked. */
   peers?: string[];
   as_of?: string;
@@ -386,7 +389,8 @@ export function ListingDetail() {
                 gapPct={fp.median_gap_pct ?? fp.gap_pct}
                 basis={fp.basis}
                 peerCount={fp.peer_count}
-                confidence={fp.confidence}
+                // The range below carries the same badge; one is enough.
+                confidence={fp.price_range?.confidence === "low" ? undefined : fp.confidence}
               />
               {/* Where this car sits among its peers: the bar's legend already
                   carries this ad, the median and the middle half, so they are
@@ -394,12 +398,27 @@ export function ListingDetail() {
               {tooLow(fp.asking, fp.distribution?.p10) && (
                 <div className="callout warn">این قیمت خیلی پایین‌تر از مشابه‌هاست؛ شاید پیش‌پرداخت یا اشتباه ثبت باشد.</div>
               )}
-              <PriceBar distribution={fp.distribution} asking={fp.asking} />
+              {fp.plate && (
+                <span className="badge">
+                  {fp.plate === "taxi" ? "مقایسه با تاکسی‌ها" : "مقایسه با پلاک منطقه آزاد"}
+                </span>
+              )}
+              <LowConfidenceRange range={fp.price_range} />
+              {/* A thin group gets the wide range above and no second, tighter one. */}
+              {fp.reason !== "few_peers" && (
+                <PriceBar distribution={fp.distribution} asking={fp.asking} />
+              )}
               {fp.cohort_stale && <span className="badge warn">مشابه‌ها قدیمی</span>}
               {/* The deal board's own verdict on this listing, merged into the
                   valuation card so the user reads one unified assessment. */}
               <DealVerdict code={code} modelId={ad.data?.model_id} fairVerdict={fp.median_verdict ?? fp.verdict} />
-              <RangeNotes distribution={fp.distribution}>
+              <RangeNotes distribution={fp.reason === "few_peers" ? undefined : fp.distribution}>
+                {fp.reason === "few_peers" && (
+                  <p>
+                    این بازه از قیمت همان چند آگهی مشابه ساخته شده و چون تعدادشان کم است،
+                    عمداً پهن‌تر گرفته شده است.
+                  </p>
+                )}
                 {fp.position_pct != null && (
                   <p>گران‌تر از {pct(fp.position_pct, 0)} آگهی‌های مشابه.</p>
                 )}
@@ -423,7 +442,7 @@ export function ListingDetail() {
                   </p>
                 )}
               </RangeNotes>
-              {mlEnabled && <ModelEstimate code={code} />}
+              {mlEnabled && <ModelEstimate code={code} lowConfidence={fp.price_range?.confidence === "low"} />}
               {fp.as_of && <Provenance envelope={fp as never} />}
             </>
           )}
@@ -578,7 +597,7 @@ function tierLabel(tier: string | null, rank: number | null): string | null {
   return `لایه‌ی ${rank + 1} از ${total} در این تیپ`;
 }
 
-function ModelEstimate({ code }: { code: string }) {
+function ModelEstimate({ code, lowConfidence }: { code: string; lowConfidence: boolean }) {
   const prediction = useQuery({
     queryKey: ["ml-prediction", code],
     enabled: !!code,
@@ -603,6 +622,12 @@ function ModelEstimate({ code }: { code: string }) {
         تفاوتش این است که کارکرد، وضعیت بدنه، شهر و نوع فروشنده را هم می‌بیند،
         چیزهایی که کلید «مدل، تیپ، سال» درباره‌شان چیزی نمی‌داند.
       </p>
+      {lowConfidence && (
+        <p>
+          بازه‌ی بالا «اطمینان کم» دارد و این برآورد هم بر همان آگهی‌ها تکیه می‌کند؛
+          آن را هم با احتیاط بخوانید.
+        </p>
+      )}
 
       <ul className="spec-list">
         <li>برآورد میانی: {toman(p.price_p50)}</li>

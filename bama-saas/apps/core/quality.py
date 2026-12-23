@@ -276,6 +276,54 @@ def peer_band(body_status: str | None, mileage: int | None) -> str | None:
     return NEW if mileage == 0 else condition_band(body_status)
 
 
+# ---------------------------------------------------------------------------
+# Number plate — the one thing that makes two identical cars different goods
+# ---------------------------------------------------------------------------
+#
+# A free-zone plate cannot be driven on the mainland and a taxi has a taxi's
+# plate and life. Bama has no field for either, so both sat in the same peer
+# group as ordinary cars. Measured 2026-12-23 on live ads: free-zone cars ask a
+# median 41% less than the national cars of the same trim, year and condition,
+# taxis 23% less, and in 2.5 L 1405 Outlanders the free-zone ones outnumbered
+# the others and set the price. Read from the seller's words, never stored.
+PLATE_FREE_ZONE, PLATE_TAXI = "free_zone", "taxi"
+
+_ZONES = "اروند|انزلی|کیش|قشم|چابهار|ارس|ماکو"
+_FREE_ZONE_RE = re.compile(
+    r"(منطقه|مناطق).?ی?.?ازاد|(پلاک|دا[ئی]م|موقت|شماره).{0,8}منطقه"
+    r"|منطقه.?(دا[ئی]م|شده|انزلی|ارس|ماکو|کیش|اروند|مازندران)"
+    rf"|(?<!قاب )پلاک.?(دا[ئی]م.?|موقت.?)?({_ZONES})(?!ت|ال)|گذر.?موقت|اروندی"
+)
+# "Will swap for / wants to buy a free-zone car" describes another car.
+_OTHER_CAR_BEFORE_RE = re.compile(r"(معاوضه|تعویض با|خرید|بخرم|واسه|مابه|می.?خوام)[^.]{0,45}$")
+_OTHER_CAR_AFTER_RE = re.compile(r"^[^.]{0,25}(می.?خوا|بخرم|بگیرم|معاوضه)")
+_TAXI_RE = re.compile("تاکسی")
+# "Taxi driver", "taxi loan terms", "swap for a taxi".
+_NOT_TAXI_BEFORE_RE = re.compile(
+    r"(راننده|درب|به|شرایط|اسنپ و|اسنپ|معاوضه[^.]{0,30}|خرید[^.]{0,20}) ?$")
+_NOT_TAXI_AFTER_RE = re.compile(r"^.?(نیست|نبوده|نشده|نمی)")
+# Cheap test first: this runs on every live ad several times per rescore.
+_MAYBE_PLATE_RE = re.compile("منطق|مناطق|پلا[کك]|تا[کك]س|اروند|گذر")
+_PLATE_LETTERS = str.maketrans("يكىةآ", "یکیها")
+
+
+def plate_class(description: str | None) -> str:
+    """``free_zone``, ``taxi`` or ``""`` for an ordinary plate, from the ad's text."""
+    if not description or not _MAYBE_PLATE_RE.search(description):
+        return ""
+    # A run of dots is a pause inside one sentence, not its end.
+    text = re.sub(r"\.{2,}|[\u200c\s]+", " ", description.translate(_PLATE_LETTERS))
+    for m in _FREE_ZONE_RE.finditer(text):
+        if not (_OTHER_CAR_BEFORE_RE.search(text[max(0, m.start() - 60):m.start()])
+                or _OTHER_CAR_AFTER_RE.search(text[m.end():m.end() + 40])):
+            return PLATE_FREE_ZONE
+    for m in _TAXI_RE.finditer(text):
+        if not (_NOT_TAXI_BEFORE_RE.search(text[max(0, m.start() - 45):m.start()])
+                or _NOT_TAXI_AFTER_RE.search(text[m.end():])):
+            return PLATE_TAXI
+    return ""
+
+
 def condition_band_q(band: str, *, prefix: str = "") -> Q:
     """``condition_band`` as a queryset predicate, derived from the same rules.
 
