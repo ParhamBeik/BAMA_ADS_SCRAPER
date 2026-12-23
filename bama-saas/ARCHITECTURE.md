@@ -63,6 +63,9 @@ a catch-all.
   open.
 - Authenticated responses are not publicly cached.
 - Raw scraped payloads are operator-only.
+- What one signed-out address may cost lives in `apps/core/limits.py`: text
+  searches a minute and page depth. `StatementTimeoutMiddleware` ends a slow
+  query in web requests only; the worker, commands and staff jobs have no limit.
 - There are no backups. Storage changes follow `docs/STORAGE-POLICY.md`.
 - Never print credentials, cookies, bot URLs, or database URLs.
 

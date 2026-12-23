@@ -92,6 +92,8 @@ export interface Paginated<T> {
   next: string | null;
   previous: string | null;
   results: T[];
+  /** Why this page was not listed, ready to show; `count` is null with it. */
+  detail?: string;
 }
 
 /** A catalogue brand, as `/api/brands/` returns it. */

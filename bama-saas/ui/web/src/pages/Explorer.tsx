@@ -30,7 +30,7 @@ import type { Paginated } from "../api";
 import { FilterPanel } from "@/components/FilterPanel";
 import { listedFrom, qs, useFilters } from "../filters";
 import { Button } from "../components/ui/button";
-import { Async, BamaLink, FLAG_LABEL, Fa, ListingActions, LowConfidenceRange, Pager, Table, Thumb, type PriceRange } from "../ui";
+import { Async, BamaLink, FLAG_LABEL, Fa, ListEnd, ListingActions, LowConfidenceRange, Pager, Table, Thumb, type PriceRange } from "../ui";
 import { km, modelYear, num, toman, trimNote } from "../format";
 import { ViewToggle, useListView } from "../components/ViewToggle";
 import { conditionNote, conditionTag } from "../components/DealCard";
@@ -208,7 +208,9 @@ export function Explorer() {
           empty="آگهی‌ای با این فیلترها پیدا نشد."
           shape={view === "cards" ? "cards" : "table"}
         >
-          {(data) => !data.results.length ? (
+          {(data) => data.detail ? (
+            <ListEnd detail={data.detail} onReset={() => filters.set({ page: null })} />
+          ) : !data.results.length ? (
             // A page of nothing used to render a bare pager reading "0".
             <div className="state">
               <strong>آگهی‌ای با این فیلترها پیدا نشد.</strong>

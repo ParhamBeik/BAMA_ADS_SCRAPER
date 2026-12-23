@@ -28,6 +28,7 @@ from rest_framework.throttling import BaseThrottle
 
 from apps.core.audit import report as data_quality_report
 from apps.core.coverage import COVERAGE_WINDOW_HOURS, coverage_state
+from apps.core.limits import statement_timeout
 from apps.core.models import Ad, AdVersion, Brand, FetchRun, IngestReject, JobRun, Model
 from apps.jobs import health, pipeline
 
@@ -319,7 +320,10 @@ def crawl_health(request):
 @permission_classes([IsAdminUser])
 def data_quality(request):
     """Current read-only data contract and seven-day source trends."""
-    return Response(data_quality_report())
+    # Counts over every version and photo ever stored: one of its queries ran past
+    # 15 s on the VPS (2026-12-23), where any other page is refused at 8.
+    with statement_timeout(120):
+        return Response(data_quality_report())
 
 
 @api_view(["GET"])

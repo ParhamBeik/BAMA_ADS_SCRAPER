@@ -30,7 +30,7 @@ import { api } from "../api";
 import { useAuth, useMlEnabled } from "../auth";
 import { FilterPanel } from "@/components/FilterPanel";
 import { listedFrom, qs, useFilters } from "../filters";
-import { Async, BamaLink, ConfidenceDots, Fa, HowWeKnow, ListingActions, NumberInput, Pager, Provenance, Table } from "../ui";
+import { Async, BamaLink, ConfidenceDots, Fa, HowWeKnow, ListEnd, ListingActions, NumberInput, Pager, Provenance, Table } from "../ui";
 import { fa, pct, toman, num } from "../format";
 import { DealCard, conditionNote, conditionTag, type Deal, type DealBoard } from "../components/DealCard";
 import { ViewToggle, useListView } from "../components/ViewToggle";
@@ -343,6 +343,9 @@ export function Deals() {
 
       <Async query={deals} empty="هنوز امتیازی محاسبه نشده است." shape="cards">
         {(board) => {
+          if (board.detail) {
+            return <ListEnd detail={board.detail} onReset={() => filters.set({ page: null })} />;
+          }
           const rows = board.results ?? [];
           if (!rows.length) {
             // page > 1 with zero rows usually means the page fell out of
