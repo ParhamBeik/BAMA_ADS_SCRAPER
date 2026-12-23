@@ -32,7 +32,7 @@ export const FLAG_LABEL: Record<string, string> = {
   suspect_installment_price: "احتمالاً پیش‌پرداخت اقساطی است، نه قیمت کامل",
   suspect_misfiled: "شاید در تیپ یا سال اشتباهی ثبت شده باشد",
   // Hidden from the listings; seen only on a directly opened ad.
-  price_implausible: "احتمالاً پیش‌پرداخت یا اشتباه تایپی است",
+  price_implausible: "این قیمت احتمالاً درست نیست: پیش‌پرداخت یا صفرِ کم و زیاد",
 };
 
 /**

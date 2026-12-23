@@ -442,7 +442,7 @@ export function ListingDetail() {
                   </p>
                 )}
               </RangeNotes>
-              {mlEnabled && <ModelEstimate code={code} />}
+              {mlEnabled && <ModelEstimate code={code} lowConfidence={fp.price_range?.confidence === "low"} />}
               {fp.as_of && <Provenance envelope={fp as never} />}
             </>
           )}
@@ -597,7 +597,7 @@ function tierLabel(tier: string | null, rank: number | null): string | null {
   return `لایه‌ی ${rank + 1} از ${total} در این تیپ`;
 }
 
-function ModelEstimate({ code }: { code: string }) {
+function ModelEstimate({ code, lowConfidence }: { code: string; lowConfidence: boolean }) {
   const prediction = useQuery({
     queryKey: ["ml-prediction", code],
     enabled: !!code,
@@ -622,6 +622,12 @@ function ModelEstimate({ code }: { code: string }) {
         تفاوتش این است که کارکرد، وضعیت بدنه، شهر و نوع فروشنده را هم می‌بیند،
         چیزهایی که کلید «مدل، تیپ، سال» درباره‌شان چیزی نمی‌داند.
       </p>
+      {lowConfidence && (
+        <p>
+          بازه‌ی بالا «اطمینان کم» دارد و این برآورد هم بر همان آگهی‌ها تکیه می‌کند؛
+          آن را هم با احتیاط بخوانید.
+        </p>
+      )}
 
       <ul className="spec-list">
         <li>برآورد میانی: {toman(p.price_p50)}</li>

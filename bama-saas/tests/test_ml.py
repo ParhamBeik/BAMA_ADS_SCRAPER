@@ -21,7 +21,7 @@ import pytest
 from django.urls import resolve
 from django.utils import timezone as djtz
 
-from apps.core.models import Ad, Brand, City, ListingEpisode, Model, Variant
+from apps.core.models import Ad, Brand, City, DealScoreCache, ListingEpisode, Model, Variant
 from apps.ml import features, metrics, registry
 from apps.ml.models import AdPrediction, MLModel
 
@@ -731,10 +731,41 @@ def test_a_stored_prediction_is_not_served_while_ml_is_paused(catalog, monkeypat
     from apps.ml import registry
     from apps.ml.inference import prediction_for
 
-    AdPrediction.objects.create(ad=_ad(catalog, "a1"), price_p50=1_000_000_000)
+    ad = _ad(catalog, "a1")
+    DealScoreCache.objects.create(ad=ad, peer_median=1_000_000_000)
+    AdPrediction.objects.create(ad=ad, price_p50=1_000_000_000)
+    monkeypatch.setattr(registry, "ML_AVAILABLE", True)
     assert prediction_for("a1") is not None
     monkeypatch.setattr(registry, "ML_AVAILABLE", False)
     assert prediction_for("a1") is None
+
+
+@pytest.mark.parametrize("stale", ["unclear", "unverified", "removed", "no_score"])
+def test_an_old_prediction_is_not_served_once_the_ad_stops_counting(
+        catalog, monkeypatch, settings, stale):
+    """34 live ads kept an old model's price because no run rescored them."""
+    from apps.core.views import _ml_row
+    from apps.ml import registry
+    from apps.ml.inference import prediction_for
+
+    settings.ML_ENABLED = True
+    monkeypatch.setattr(registry, "ML_AVAILABLE", True)
+    ad = _ad(catalog, "a1")
+    score = DealScoreCache.objects.create(ad=ad, peer_median=1_000_000_000)
+    AdPrediction.objects.create(ad=ad, price_p50=1_000_000_000)
+    assert prediction_for("a1") and _ml_row(Ad.objects.get(code="a1"))
+
+    if stale == "no_score":
+        score.delete()
+    else:
+        Ad.objects.filter(code="a1").update(**{
+            "unclear": {"price_basis_unclear": True},
+            "unverified": {"excluded_from_analytics": True},
+            "removed": {"status": Ad.Status.REMOVED},
+        }[stale])
+        assert _ml_row(Ad.objects.get(code="a1")) is None
+    assert prediction_for("a1") is None
+    assert AdPrediction.objects.filter(ad_id="a1").exists()
 
 
 # ===========================================================================

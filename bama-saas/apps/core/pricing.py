@@ -977,6 +977,10 @@ INSTALLMENT_MAX_RATIO = 0.8
 # placeholder, a deposit or a dropped zero; between it and 0.5 they were real
 # crashed, free-zone or worn-out cars.
 IMPLAUSIBLE_MAX_RATIO = 0.2
+# The same at the other end: a zero too many. Measured 2026-12-23 on live ads:
+# 18 likely typos asked 5.8 to 14 times their group's median, the dearest real
+# car (a 2025 Genesis filed under 1392) 5.1 times.
+IMPLAUSIBLE_MIN_RATIO_HIGH = 5.5
 # A fifth of the median is too far off to need the fair-price minimum: a 0 km
 # Changan with six peers asked 2% of their median and carried no warning.
 IMPLAUSIBLE_MIN_PEERS = 4
@@ -991,12 +995,14 @@ IMPLAUSIBLE_FLOOR = 100_000_000
 def implausible_price(price: int, peer_median: float | None) -> bool:
     """True when ``price`` cannot be what this car costs.
 
-    Dollar amounts, dropped zeros, deposits and placeholders. One rule for the
+    Dollar amounts, dropped or added zeros, deposits and placeholders. One rule for the
     listings (``flag_suspects``) and the price model's training rows, so an ad
     the site refuses to show is never one the model is taught or graded on.
     """
     return (price < IMPLAUSIBLE_FLOOR
-            or bool(peer_median) and price < IMPLAUSIBLE_MAX_RATIO * peer_median)
+            or bool(peer_median) and not (
+                IMPLAUSIBLE_MAX_RATIO * peer_median <= price
+                <= IMPLAUSIBLE_MIN_RATIO_HIGH * peer_median))
 
 # A car this far from its own group's median, outside its P10-P90, with an
 # ordinary odometer for its group, and sitting inside another trim's or year's
@@ -1012,7 +1018,7 @@ def flag_suspects(*, model_id: int | None = None) -> dict:
     Idempotent and self-clearing, like ``flag_high_outliers``: a flag set when
     the peers looked one way is removed when they no longer support it.
     """
-    base = scorable_rows().filter(has_high_outlier=False)
+    base = scorable_rows()
     if model_id is not None:
         base = base.filter(model_id=model_id)
     rows = list(base.values("code", "model_id", "variant_id", "year_jalali",
@@ -1026,7 +1032,10 @@ def flag_suspects(*, model_id: int | None = None) -> dict:
         # a national one with a deposit in the price box.
         r["cohort"] = (r["model_id"], r["variant_id"], r["year_jalali"],
                        plate_class(r.pop("description")))
-        cohorts[r["cohort"]].append(r["current_price"])
+        # A high outlier is judged here too, but never helps set the median.
+        r["high"] = FLAG_OUTLIER_HIGH in (r["cohort_flags"] or [])
+        if not r["high"]:
+            cohorts[r["cohort"]].append(r["current_price"])
     medians = {k: median(v) for k, v in cohorts.items() if len(v) >= MIN_PEERS}
     thin_medians = {k: median(v) for k, v in cohorts.items() if len(v) >= IMPLAUSIBLE_MIN_PEERS}
 
@@ -1045,7 +1054,7 @@ def flag_suspects(*, model_id: int | None = None) -> dict:
     unpriced = installment | implausible
     groups: dict = defaultdict(list)
     for r in rows:
-        if r["code"] not in unpriced:
+        if r["code"] not in unpriced and not r["high"]:
             groups[(*r["cohort"], r["band"])].append(r)
     stats = {}
     for key, peers in groups.items():

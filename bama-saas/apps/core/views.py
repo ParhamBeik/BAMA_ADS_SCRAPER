@@ -691,19 +691,23 @@ def _deal_score_row(obj, *, now=None):
         # is still measured against `peer_median`, and this is a second,
         # independent account the reader can hold up against it. Absent whenever
         # no model is ACTIVE — a missing estimate must not render as a zero one.
-        "ml": _ml_row(getattr(obj.ad, "ml", None)),
+        "ml": _ml_row(obj.ad),
         "components": components,
     }
 
 
-def _ml_row(prediction) -> dict | None:
+def _ml_row(ad) -> dict | None:
     """The learned columns for one ad, or ``None`` if it was never scored.
 
     Deliberately a narrow selection rather than the whole row: the SHAP
     decomposition is six entries per car and the board renders 50 at a time, so
     it is fetched on the detail endpoint where it is actually drawn.
     """
+    prediction = getattr(ad, "ml", None)
     if not settings.ML_ENABLED or prediction is None or prediction.price_p50 is None:
+        return None
+    # Same rule as `inference.prediction_for`; a deal-board row has its score.
+    if ad.status != Ad.Status.ACTIVE or not ad.is_verified or ad.price_basis_unclear:
         return None
     return {
         "price_p10": prediction.price_p10,
