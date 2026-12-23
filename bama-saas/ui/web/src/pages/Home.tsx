@@ -13,16 +13,14 @@ import { useAuth } from "../auth";
 import { ModelCombobox, type ModelRow } from "../components/ModelCombobox";
 import { onePerSeller, type DealBoard } from "../components/DealCard";
 import { PictureCard } from "../components/PictureCard";
-import { PriceTape, STRIP_REACH, type TapeRange } from "../components/PriceParts";
+import { PriceTape, STRIP_REACH, TREND_DAYS, TrendBody, type TapeRange, type Trend } from "../components/PriceParts";
 import { qs, useFilters } from "../filters";
-import { conditionLabel, faAmount, faCount, faMoney, faName, faPct, fullName } from "../format";
+import { conditionLabel, faAmount, faCount, faDay, faMoney, faName, faPct, fullName } from "../format";
 import { Async } from "../ui";
 
 const SHORTLIST = 6;
 const CHIPS = 6;
 const TRENDS = 4;
-/** Longer than any history we hold, so the line starts where our data does. */
-const TREND_DAYS = 400;
 /** Fetched a page at a time past the shortlist so one-per-seller still fills
  *  it; capped so a board of one dealer's stock cannot page forever. */
 const SHORTLIST_POOL = 30;
@@ -58,19 +56,9 @@ interface Tape {
   photo: { code: string; url: string } | null;
 }
 
-interface Trend {
-  change_pct: number | null;
-  window: { first_date: string | null };
-  sample: { ad_count: number; thin: boolean };
-  series: { date: string; index_value: number | null }[];
-}
-
 interface Overview extends Envelope {
   active_listings: number;
 }
-
-const faDay = (iso: string, options: Intl.DateTimeFormatOptions) =>
-  new Date(iso).toLocaleDateString("fa-IR", { timeZone: "Asia/Tehran", ...options });
 
 /** The price in words. A thin group gets its range, never one confident number. */
 function Answer({ tape }: { tape: Tape }) {
@@ -199,37 +187,11 @@ function BelowUsual() {
   );
 }
 
-/** Time runs left to right, unlike every price scale on the page. */
-function TrendLine({ values }: { values: number[] }) {
-  const lo = Math.min(...values);
-  const span = Math.max(...values) - lo || 1;
-  const points = values.map((v, i) =>
-    `${((i / (values.length - 1)) * 100).toFixed(1)},${(96 - ((v - lo) / span) * 92).toFixed(1)}`);
-  return (
-    <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-      <polyline points={points.join(" ")} />
-    </svg>
-  );
-}
-
 function TrendCard({ model, trend }: { model: ModelRow; trend: Trend }) {
-  const values = trend.series.map((p) => p.index_value).filter((v): v is number => v != null);
-  const first = trend.window.first_date;
-  const usable = !trend.sample.thin && trend.change_pct != null && first && values.length > 1;
-  const change = Math.round(trend.change_pct ?? 0);
   return (
     <Link to={`/price?model=${model.id}`}>
       <h3>{fullName(model.brand_name, model.name_fa)}</h3>
-      {usable ? (
-        <>
-          <TrendLine values={values} />
-          <div className="trend-ends" dir="ltr">
-            <span dir="rtl">{faDay(first, { day: "numeric", month: "long" })}</span><span>امروز</span>
-          </div>
-          <strong>{change === 0 ? "بدون تغییر" : `${faPct(change)} ${change < 0 ? "پایین‌تر" : "بالاتر"}`}</strong>
-          <p className="soft">از {faCount(trend.sample.ad_count)} آگهی</p>
-        </>
-      ) : <p className="rare">داده کم: هنوز روندی دیده نمی‌شود.</p>}
+      <TrendBody trend={trend} />
     </Link>
   );
 }

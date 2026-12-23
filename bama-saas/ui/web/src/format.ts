@@ -251,6 +251,11 @@ export function faMoney(value: number): string {
   return `${faAmount(value)} ${value >= 1e9 ? "میلیارد" : "میلیون"}`;
 }
 
+/** A stored moment as a Tehran calendar date, in the parts asked for. */
+export function faDay(iso: string | number, options: Intl.DateTimeFormatOptions): string {
+  return new Date(iso).toLocaleDateString("fa-IR", { timeZone: "Asia/Tehran", ...options });
+}
+
 /** The size of a gap, never its sign: the words beside it say which way. */
 export function faPct(value: number): string {
   return `${faCount(Math.abs(value))}٪`;

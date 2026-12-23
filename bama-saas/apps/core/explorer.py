@@ -15,10 +15,13 @@ from apps.core.images import ad_image_paths
 from apps.core.models import Ad, Model
 from apps.core.pricing import (
     MIN_PEERS,
+    dispersion,
     peer_distribution,
     percentile,
     price_range,
     price_set_rows,
+    price_tape,
+    price_verdict,
     scorable_rows,
 )
 from apps.core.quality import (
@@ -30,6 +33,8 @@ from apps.core.quality import (
 )
 
 PHOTO_TRIES = 8
+SIMILAR_ADS = 4
+SIMILAR_YEARS = 3  # how many model years either way still counts as similar
 RANGE_KEYS = ("count", "p10", "p25", "median", "p75", "p90", "width_pct", "wide", "clusters",
               "old_price_pct", "old_price_days")
 
@@ -199,16 +204,17 @@ def model_tape(model_id: int) -> dict:
         "variant": model.variants.get(pk=best[1]).name_fa,
         "year": best[2],
         "condition": best[3],
-        "range": {**found, "p25": int(percentile(prices, 25)),
-                  "median": int(median),
-                  "p75": int(percentile(prices, 75))},
-        "prices": sorted(prices),
+        **price_tape(prices, found),
         "photo": _photo(ads[best], median),
     }
 
 
 def usual_prices(ads: Iterable[Ad]) -> dict[str, dict]:
-    """``{code: {p25, p75, confidence}}``: the middle half of each ad's peers."""
+    """Where each ad's peers sit: ``{code: {median, p25, p75, confidence, verdict}}``.
+
+    ``verdict`` is the ad page's own (``median_verdict``), so a card and the page
+    it opens never disagree.
+    """
     ads = [a for a in ads if None not in (a.model_id, a.variant_id, a.year_jalali)]
     if not ads:
         return {}
@@ -222,8 +228,48 @@ def usual_prices(ads: Iterable[Ad]) -> dict[str, dict]:
                              peer_band(ad.body_status, ad.mileage),
                              plate_class(ad.description)), ())]
         if prices:
+            median = statistics.median(prices)
+            gap = (ad.current_price - median) / median * 100 if ad.current_price else None
             out[ad.pk] = {
+                "median": int(median),
+                "verdict": price_verdict(gap, dispersion(prices, median)),
                 "p25": int(percentile(prices, 25)), "p75": int(percentile(prices, 75)),
                 "confidence": price_range(prices, year_jalali=ad.year_jalali)["confidence"],
             }
     return out
+
+
+def similar_codes(ad: Ad) -> list[str]:
+    """The live ads a buyer of this car would look at next, closest first.
+
+    Same model. Same plate kind, then trim, year, condition and asking price
+    decide the order, so like-for-like cars come before looser ones. One car per
+    dealer, and never this car's own repost.
+    """
+    if not ad.model_id:
+        return []
+    qs = without_cohort_outliers(scorable_rows()).filter(model_id=ad.model_id).exclude(pk=ad.pk)
+    if ad.year_jalali:
+        qs = qs.filter(year_jalali__range=(ad.year_jalali - SIMILAR_YEARS,
+                                           ad.year_jalali + SIMILAR_YEARS))
+    band, plate = peer_band(ad.body_status, ad.mileage), plate_class(ad.description)
+    found = []
+    for code, v, y, price, km, body, text, dealer, print_, origin in qs.values_list(
+            "code", "variant_id", "year_jalali", "current_price", "mileage", "body_status",
+            "description", "dealer_id", "listing_fingerprint", "reposted_from_id"):
+        if (code == ad.reposted_from_id or origin == ad.code
+                or ad.listing_fingerprint and print_ == ad.listing_fingerprint):
+            continue
+        found.append((
+            plate_class(text) != plate, v != ad.variant_id,
+            abs((y or 0) - (ad.year_jalali or 0)), peer_band(body, km) != band,
+            abs(price - ad.current_price) if ad.current_price else 0, code, dealer))
+    codes, dealers = [], set()
+    for *_, code, dealer in sorted(found, key=lambda row: row[:6]):
+        if dealer is not None and dealer in dealers:
+            continue
+        dealers.add(dealer)
+        codes.append(code)
+        if len(codes) == SIMILAR_ADS:
+            break
+    return codes
