@@ -18,11 +18,12 @@ from urllib.parse import parse_qs, urlparse
 
 import pytest
 import requests
+from django.db import OperationalError
 from django.utils import timezone as djtz
 
 from apps.core import coverage
 from apps.core.coverage import find_gaps, plan_backfill
-from apps.core.models import AdObservation, FetchRun, PageCoverage
+from apps.core.models import Ad, AdObservation, FetchRun, IngestReject, PageCoverage
 from apps.core.pricing import refresh_cohort_deal_scores
 from apps.jobs import fetcher
 from apps.jobs import fetcher as F
@@ -304,6 +305,46 @@ def test_error_on_page_three_checkpoints_resume_from_page():
     # Pages 0-2 once each, then page 3 retried until the budget is spent.
     assert session.page_indices[:3] == [0, 1, 2]
     assert session.page_indices[3:] == [3] * (fetcher.MAX_RETRIES + 1)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("broken", [
+    ("title",), ("description",), ("nested",), ("title", "description", "nested"),
+])
+def test_a_nul_character_in_one_ad_is_removed_and_the_round_goes_on(broken):
+    """PostgreSQL stores no NUL, in text or in JSON. On 2026-12-23 one such ad
+    failed 16 rounds in three hours, each time losing its page and all below it."""
+    pages = make_feed(2, "N")
+    ad = pages[0][3]
+    code = ad["detail"]["code"]
+    ad["detail"]["title"] = "پژو، 4\x0005" if "title" in broken else "پژو، 405"
+    ad["detail"]["description"] = "بدون\x00 رنگ" if "description" in broken else "بدون رنگ"
+    ad["metadata"] = {"notes": [{"text": "a\x00b" if "nested" in broken else "ab"}]}
+
+    run = run_with(FakeSession(pages), mode="full")
+
+    assert run.status == FetchRun.Status.SUCCEEDED
+    assert run.pages_fetched == 2
+    assert Ad.objects.count() == 2 * PAGE_SIZE
+    stored = Ad.objects.get(code=code)
+    assert stored.title == "پژو، 405"
+    assert stored.description == "بدون رنگ"
+    assert stored.raw_payload["metadata"] == {"notes": [{"text": "ab"}]}
+    assert stored.current_version.payload == stored.raw_payload
+
+
+@pytest.mark.django_db
+def test_a_database_failure_still_fails_the_round():
+    """Only an ad the database refuses is set aside; a lost database is not."""
+    with patch("apps.jobs.ingest.AdVersion.objects.get_or_create",
+               side_effect=OperationalError("server closed the connection")), \
+         pytest.raises(OperationalError):
+        run_with(FakeSession(make_feed(1, "O")), mode="full")
+
+    run = FetchRun.objects.get(source=FetchRun.Source.LIVE_FETCH)
+    assert run.status == FetchRun.Status.FAILED
+    assert run.stop_reason == FetchRun.StopReason.ERROR
+    assert not IngestReject.objects.exists()
 
 
 @pytest.mark.django_db
