@@ -1508,6 +1508,22 @@ def test_an_absurd_price_is_flagged_on_too_few_peers_to_quote(catalog):
 
 
 @pytest.mark.django_db
+def test_a_dollar_amount_is_flagged_even_with_nothing_to_compare_it_to(catalog):
+    """A Mercedes at 40,000,000 toman was live with one ad in its group."""
+    from apps.core import pricing
+    from apps.core.quality import FLAG_PRICE_IMPLAUSIBLE
+
+    dollars = _ad(catalog, "dollars1", NOW, price=40_000_000)
+    wreck = _ad(catalog, "oldpride", NOW, year_jalali=1383, price=120_000_000)
+
+    assert pricing.flag_suspects()["implausible"] == 1
+    for ad in (dollars, wreck):
+        ad.refresh_from_db()
+    assert FLAG_PRICE_IMPLAUSIBLE in dollars.cohort_flags
+    assert FLAG_PRICE_IMPLAUSIBLE not in wreck.cohort_flags
+
+
+@pytest.mark.django_db
 def test_a_model_year_can_be_searched_in_either_calendar(catalog, api_client):
     _ad(catalog, "old00001", NOW, year_jalali=1395)
     _ad(catalog, "new00001", NOW, year_jalali=1402)
