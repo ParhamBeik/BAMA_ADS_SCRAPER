@@ -412,7 +412,13 @@ export function ListingDetail() {
               {/* The deal board's own verdict on this listing, merged into the
                   valuation card so the user reads one unified assessment. */}
               <DealVerdict code={code} modelId={ad.data?.model_id} fairVerdict={fp.median_verdict ?? fp.verdict} />
-              <RangeNotes distribution={fp.distribution}>
+              <RangeNotes distribution={fp.reason === "few_peers" ? undefined : fp.distribution}>
+                {fp.reason === "few_peers" && (
+                  <p>
+                    این بازه از قیمت همان چند آگهی مشابه ساخته شده و چون تعدادشان کم است،
+                    عمداً پهن‌تر گرفته شده است.
+                  </p>
+                )}
                 {fp.position_pct != null && (
                   <p>گران‌تر از {pct(fp.position_pct, 0)} آگهی‌های مشابه.</p>
                 )}
