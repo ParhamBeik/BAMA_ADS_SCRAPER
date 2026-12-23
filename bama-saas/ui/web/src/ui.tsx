@@ -505,6 +505,9 @@ export function useUndo() {
 
 export function humanError(error: unknown): string {
   const status = error instanceof ApiError ? error.status : 0;
+  // The search limit and the query time limit each say what to do next.
+  if (error instanceof ApiError && (status === 429 || status === 503)
+      && /^[؀-ۿ]/.test(error.detail)) return error.detail;
   if (status === 404) return "پیدا نشد — شاید حذف شده یا نشانی اشتباه است.";
   if (status === 400) return "درخواست نامعتبر بود.";
   if (status === 401 || status === 403) return "برای دیدن این بخش باید وارد شوید.";
@@ -595,6 +598,16 @@ function humanReason(reason?: string): string {
       // reason.
       return "این دسته برای گزارش‌دهی کوچک است.";
   }
+}
+
+/** In place of the rows when the server stops a signed-out reader's paging. */
+export function ListEnd({ detail, onReset }: { detail: string; onReset: () => void }) {
+  return (
+    <div className="state" role="status">
+      <p>{detail}</p>
+      <button type="button" onClick={onReset}>برگشت به صفحه‌ی اول</button>
+    </div>
+  );
 }
 
 /**

@@ -46,6 +46,7 @@ INSTALLED_APPS = [
 ]
 
 MIDDLEWARE = [
+    "apps.core.middleware.StatementTimeoutMiddleware",
     "corsheaders.middleware.CorsMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
@@ -208,8 +209,22 @@ REST_FRAMEWORK = {
         "login": os.environ.get("THROTTLE_LOGIN", "10/min"),
         "register": os.environ.get("THROTTLE_REGISTER", "5/min"),
         "password": os.environ.get("THROTTLE_PASSWORD", "5/min"),
+        # Text searches by a signed-out address. The box searches on Enter or on
+        # leaving it, never per letter, so a person stays far below this.
+        "search": os.environ.get("THROTTLE_SEARCH") or "30/min",
     },
 }
+
+# How deep a signed-out reader may page, in pages of PAGE_SIZE (5,000 cars). The
+# last pages cost the most: PostgreSQL sorts every car before it to reach them.
+VISITOR_MAX_PAGES = int(os.environ.get("VISITOR_MAX_PAGES") or 100)
+
+# The longest one query may run in a web request; `apps.core.middleware` applies
+# it, and never to the worker, `manage.py` or the staff jobs. 8 s, not 5:
+# measured on the VPS 2026-12-23 with nothing cached, the slowest single query
+# on a member page took 2.1 s and on a staff list 3.8 s, and a busy host
+# doubles that. The staff data-quality report is slower and sets its own.
+WEB_STATEMENT_TIMEOUT_MS = int(os.environ.get("WEB_STATEMENT_TIMEOUT_MS") or 8000)
 
 # ---------------------------------------------------------------------------
 # Sessions (the browser) and JWT (everything else)

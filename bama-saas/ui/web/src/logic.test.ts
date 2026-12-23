@@ -12,11 +12,20 @@ import { describe, expect, it } from "vitest";
 import { conditionTag, onePerSeller, verdictNote } from "./components/DealCard";
 import { scopeKey } from "./components/FollowButton";
 import { qs } from "./filters";
+import { ApiError } from "./api";
+import { humanError } from "./ui";
 import { mileageLabel } from "./components/FilterPanel";
 import { dealLabel } from "./components/PictureCard";
 import { tapeLayout, type TapeRange } from "./components/PriceParts";
 import { carName, fa, faAmount, faCount, faMoney, faName, faPct, fullName, modelYear, parseAmount, parseBudget, pct, toman, tomanRange, trimNote, bothDates, faDateTime, tooLow } from "./format";
 import { modelFamilies } from "./components/ModelCombobox";
+
+it("shows the server's own Persian sentence for a limit, and never an English one", () => {
+  expect(humanError(new ApiError(429, "یک دقیقه صبر کنید."))).toBe("یک دقیقه صبر کنید.");
+  expect(humanError(new ApiError(503, "فیلتر بیشتری بزنید."))).toBe("فیلتر بیشتری بزنید.");
+  expect(humanError(new ApiError(429, "Request was throttled."))).toMatch(/^درخواست‌ها/);
+  expect(humanError(new ApiError(503, "Request failed (503)"))).toMatch(/^خطایی/);
+});
 
 it("parses Persian and Arabic-Indic budget input without dropping its digits", () => {
   expect(parseBudget("۱٬۲۰۰٬۰۰۰٬۰۰۰")).toBe(1_200_000_000);
