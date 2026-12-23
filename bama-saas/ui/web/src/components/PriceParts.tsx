@@ -90,7 +90,7 @@ export function tapeLayout(prices: number[], range: TapeRange, narrow: boolean) 
   const dots = [...columns].flatMap(([x, n]) =>
     Array.from({ length: n }, (_, i) => ({ x, bottom: DOT_BASE + i * gap })));
 
-  const step = STEPS.find((s) => (hi - lo) / s <= (narrow ? 4.5 : 9)) ?? STEPS[STEPS.length - 1];
+  const step = STEPS.find((s) => (hi - lo) / s <= (narrow ? 5.5 : 9)) ?? STEPS[STEPS.length - 1];
   const ticks = [];
   for (let k = Math.ceil(lo / (step / 5)); (k * step) / 5 < hi; k++) {
     const value = (k * step) / 5;

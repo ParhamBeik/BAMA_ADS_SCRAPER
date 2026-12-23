@@ -270,6 +270,7 @@ it("writes public numbers in Persian, leaving a Latin trim alone", () => {
   expect(faAmount(3_000_000_000)).toBe("۳");
   expect(faCount(54_000)).toBe("۵۴٬۰۰۰");
   expect(faPct(-12.4)).toBe("۱۲٪");
+  expect(faName("2.5 لیتر")).toBe("۲٫۵ لیتر");
   expect(faName("207 TU5")).toBe("۲۰۷ TU5\u200f");
   expect(fullName("پژو", "پژو پارس")).toBe("پژو پارس");
   expect(fullName("پژو", "206")).toBe("پژو ۲۰۶");

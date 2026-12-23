@@ -231,7 +231,8 @@ export function carName(brand: string, model: string, trim?: string | null): str
  *  a right-to-left mark so the comma after it stays put. */
 export function faName(value: string | number | null | undefined): string {
   return String(value ?? "").split(" ").map((word) =>
-    /[A-Za-z]/.test(word) ? `${word}\u200f` : word.replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[Number(d)]),
+    /[A-Za-z]/.test(word) ? `${word}\u200f`
+      : word.replace(/(\d)\.(?=\d)/g, "$1٫").replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[Number(d)]),
   ).join(" ");
 }
 
@@ -242,7 +243,7 @@ export function faCount(value: number | null | undefined): string {
 
 /** The figure alone, in billions or millions, for a scale that names its unit once. */
 export function faAmount(value: number): string {
-  return value >= 1e9 ? faName(Number((value / 1e9).toFixed(2))).replace(".", "٫") : faCount(value / 1e6);
+  return value >= 1e9 ? faName(Number((value / 1e9).toFixed(2))) : faCount(value / 1e6);
 }
 
 /** «۲٫۶۴ میلیارد» or «۸۵۰ میلیون». */

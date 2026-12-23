@@ -18,7 +18,8 @@ export function dealLabel(deal: Pick<Deal, "deal_status" | "usual">): PriceLabel
 export function PictureCard({ deal }: { deal: Deal }) {
   const [failed, setFailed] = useState(false);
   const label = dealLabel(deal);
-  const title = faName(deal.title || deal.code);
+  // Bama writes «پژو، 206»; the comma belongs to its form, not to the name.
+  const title = faName((deal.title || deal.code).replace("،", ""));
   const facts = [
     deal.mileage == null ? null : deal.mileage === 0 ? "صفر کیلومتر" : `${faCount(deal.mileage)} کیلومتر`,
     deal.city_name || null,
