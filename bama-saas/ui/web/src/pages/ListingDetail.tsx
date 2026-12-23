@@ -3,9 +3,9 @@ import { useMlEnabled } from "../auth";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, ApiError } from "../api";
-import { Async, BamaLink, FLAG_LABEL, Fa, ListingActions, PriceBar, PriceVerdict, Provenance, RangeNotes, HowWeKnow } from "../ui";
+import { Async, BamaLink, FLAG_LABEL, Fa, ListingActions, LowConfidenceRange, PriceBar, PriceVerdict, Provenance, RangeNotes, HowWeKnow } from "../ui";
 import { bothDates, fa, faDate, modelYear, num, pct, toman, tooLow, trimNote } from "../format";
-import type { Basis, Distribution, Verdict } from "../ui";
+import type { Basis, Distribution, PriceRange, Verdict } from "../ui";
 import { verdictNote, type Deal } from "../components/DealCard";
 import { FollowButton } from "../components/FollowButton";
 import { qs } from "../filters";
@@ -73,6 +73,9 @@ type FairPrice = {
   peer_count?: number;
   cohort_stale?: boolean;
   distribution?: Distribution;
+  price_range?: PriceRange | null;
+  /** A free-zone or taxi plate is compared only with its own kind. */
+  plate?: "" | "free_zone" | "taxi";
   /** Codes of the peers, sent only for a thin group so it can be checked. */
   peers?: string[];
   as_of?: string;
@@ -386,7 +389,8 @@ export function ListingDetail() {
                 gapPct={fp.median_gap_pct ?? fp.gap_pct}
                 basis={fp.basis}
                 peerCount={fp.peer_count}
-                confidence={fp.confidence}
+                // The range below carries the same badge; one is enough.
+                confidence={fp.price_range?.confidence === "low" ? undefined : fp.confidence}
               />
               {/* Where this car sits among its peers: the bar's legend already
                   carries this ad, the median and the middle half, so they are
@@ -394,7 +398,16 @@ export function ListingDetail() {
               {tooLow(fp.asking, fp.distribution?.p10) && (
                 <div className="callout warn">این قیمت خیلی پایین‌تر از مشابه‌هاست؛ شاید پیش‌پرداخت یا اشتباه ثبت باشد.</div>
               )}
-              <PriceBar distribution={fp.distribution} asking={fp.asking} />
+              {fp.plate && (
+                <span className="badge">
+                  {fp.plate === "taxi" ? "مقایسه با تاکسی‌ها" : "مقایسه با پلاک منطقه آزاد"}
+                </span>
+              )}
+              <LowConfidenceRange range={fp.price_range} />
+              {/* A thin group gets the wide range above and no second, tighter one. */}
+              {fp.reason !== "few_peers" && (
+                <PriceBar distribution={fp.distribution} asking={fp.asking} />
+              )}
               {fp.cohort_stale && <span className="badge warn">مشابه‌ها قدیمی</span>}
               {/* The deal board's own verdict on this listing, merged into the
                   valuation card so the user reads one unified assessment. */}

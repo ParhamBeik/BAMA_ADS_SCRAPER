@@ -37,7 +37,7 @@ import {
 } from "../components/ui/select";
 
 type Range = Pick<Distribution, "p10" | "p25" | "median" | "p75" | "p90" | "width_pct"
-  | "wide" | "clusters" | "old_price_pct" | "old_price_days">;
+  | "wide" | "clusters" | "old_price_pct" | "old_price_days"> & { count?: number };
 type Summary = { count: number; thin: boolean; asking_range: Range | null;
   observed_min: number | null; observed_max: number | null;
   /** True once trim, year and condition are all pinned: the range is peers. */
@@ -71,7 +71,7 @@ function PriceSummary({ title, summary, emphasis = false, children }: {
         <h3 className={emphasis ? "text-lg" : "text-base"}><Fa>{title}</Fa></h3>
         {/* Prices the range is built from (extremes left out), so «قیمت» and
             not «آگهی»: the Cars list counts listings and keeps the cheap ones. */}
-        <span className="muted">از {num(summary.count)} قیمت</span>
+        <span className="muted">از {num(summary.asking_range?.count ?? summary.count)} قیمت</span>
       </div>
       {r ? (
         <>
@@ -82,7 +82,7 @@ function PriceSummary({ title, summary, emphasis = false, children }: {
             میانه <bdi>{toman(r.median)}</bdi>{" · "}80% آگهی‌ها <bdi>{tomanRange(r.p10, r.p90)}</bdi>
           </p>
           {summary.strict === false && <span className="badge" title="آگهی کافی برای گروه دقیق نبود؛ گروه گسترده‌تری سنجیده شده">گروه گسترده‌تر</span>}
-          <RangeNotes distribution={{ ...r, count: summary.count, thin: summary.thin } as Distribution}>
+          <RangeNotes distribution={{ count: summary.count, ...r, thin: summary.thin } as Distribution}>
             {summary.strict === false && (
               <p>
                 این بازه خودروهای ناهمسان را کنار هم گذاشته است. برای بازه‌ی دقیق، تیپ، سال

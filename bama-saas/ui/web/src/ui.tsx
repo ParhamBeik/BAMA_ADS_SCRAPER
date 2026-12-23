@@ -17,7 +17,7 @@ import { AlertTriangle, Database, ExternalLink, Heart, Info } from "lucide-react
 import { Link } from "react-router-dom";
 import { ApiError, api, type Envelope, type Paginated } from "./api";
 import { useAuth } from "./auth";
-import { fa, faDateTime, latinDigits, num, parseAmount, pct, since, toman } from "./format";
+import { fa, faDateTime, latinDigits, num, parseAmount, pct, since, toman, tomanRange } from "./format";
 
 /**
  * What a cohort flag means, in the language the rest of the page is in.
@@ -915,6 +915,45 @@ export function RangeNotes({ distribution, children }: {
         )}
         {children}
       </HowWeKnow>
+    </div>
+  );
+}
+
+/** `pricing.price_range`: what cars like this ask, and how far to trust it. */
+export interface PriceRange {
+  low: number;
+  high: number;
+  count: number;
+  confidence: "low" | "normal";
+  reasons: ("near_year" | "few_peers" | "wide_spread" | "old_car")[];
+}
+
+const RANGE_REASON: Record<PriceRange["reasons"][number], (n: number) => string> = {
+  near_year: (n) => `از همین سال آگهی مشابهی نیست؛ ${fa(n)} آگهی سال قبل و بعد سنجیده شد.`,
+  few_peers: (n) => `تنها ${fa(n)} آگهی مشابه دیگر وجود دارد.`,
+  wide_spread: () => "قیمت آگهی‌های مشابه از هم دور است.",
+  old_car: () => "قیمت خودروهای قدیمی بیشتر به نگهداری هر خودرو بستگی دارد.",
+};
+
+/** A wide range with its warning beside it, only when the range is a weak one. */
+export function LowConfidenceRange({ range, compact }: {
+  range?: PriceRange | null; compact?: boolean;
+}) {
+  if (range?.confidence !== "low") return null;
+  const why = range.reasons
+    // The next-year sentence already says there was no like-for-like car.
+    .filter((r) => r !== "few_peers" || !range.reasons.includes("near_year"))
+    .map((r) => RANGE_REASON[r]?.(range.count)).filter(Boolean);
+  return (
+    <div className={compact ? "stat-sub" : undefined}>
+      <div className="row" style={{ gap: 6 }} title={compact ? why.join(" ") : undefined}>
+        <span>
+          {compact ? "بازه " : "بازه‌ی تقریبی قیمت: "}
+          <bdi>{tomanRange(range.low, range.high)}</bdi>{compact ? "" : " تومان"}
+        </span>
+        <span className="badge warn">اطمینان کم</span>
+      </div>
+      {!compact && <p className="stat-sub">{why.join(" ")}</p>}
     </div>
   );
 }

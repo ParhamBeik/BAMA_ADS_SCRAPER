@@ -30,7 +30,7 @@ import type { Paginated } from "../api";
 import { FilterPanel } from "@/components/FilterPanel";
 import { listedFrom, qs, useFilters } from "../filters";
 import { Button } from "../components/ui/button";
-import { Async, BamaLink, FLAG_LABEL, Fa, ListingActions, Pager, Table, Thumb } from "../ui";
+import { Async, BamaLink, FLAG_LABEL, Fa, ListingActions, LowConfidenceRange, Pager, Table, Thumb, type PriceRange } from "../ui";
 import { km, modelYear, num, toman, trimNote } from "../format";
 import { ViewToggle, useListView } from "../components/ViewToggle";
 import { conditionNote, conditionTag } from "../components/DealCard";
@@ -71,6 +71,8 @@ interface AdRow {
   condition_flagged?: boolean;
   condition_band?: string | null;
   mileage_implausible?: boolean;
+  /** Only for cars with too few or too scattered comparable ads. */
+  price_range?: PriceRange | null;
 }
 
 // Must match REST_FRAMEWORK.PAGE_SIZE in config/settings.py — the API gives
@@ -249,6 +251,7 @@ export function Explorer() {
                           <span className="stat-sub"><Fa>{trimNote(ad.title, ad.variant_name)}</Fa></span>
                         )}
                         <span className="deal-price">{toman(ad.current_price)}</span>
+                        <LowConfidenceRange range={ad.price_range} compact />
                         <div className="row card-facts">
                           <span>{modelYear(ad.year_jalali, ad.year_calendar)}</span>
                           <span aria-hidden>·</span>
@@ -292,7 +295,10 @@ export function Explorer() {
                           </span>
                         )}
                       </td>
-                      <td className="num">{toman(ad.current_price)}</td>
+                      <td className="num">
+                        {toman(ad.current_price)}
+                        <LowConfidenceRange range={ad.price_range} compact />
+                      </td>
                       <td className="num">
                         <BamaLink href={ad.bama_url} className="ghost">باما</BamaLink>
                       </td>

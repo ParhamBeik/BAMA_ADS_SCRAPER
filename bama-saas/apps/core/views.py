@@ -347,6 +347,13 @@ class AdViewSet(viewsets.ReadOnlyModelViewSet):
             qs = without_high_outliers(qs)
         return qs
 
+    def paginate_queryset(self, queryset):
+        page = super().paginate_queryset(queryset)
+        ranges = pricing.low_confidence_ranges(page or ())
+        for ad in page or ():
+            ad.price_range = ranges.get(ad.code)
+        return page
+
     def list(self, request, *args, **kwargs):
         """Refuse a query parameter nothing here reads.
 
