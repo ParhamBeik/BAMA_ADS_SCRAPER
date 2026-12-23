@@ -10,7 +10,7 @@ from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 from rest_framework_simplejwt import views as jwt
 
-from apps.accounts import views
+from apps.accounts import phone_views, views
 
 app_name = "accounts"
 
@@ -48,6 +48,16 @@ urlpatterns = [
          name="auth-password-reset"),
     path("auth/password-reset/confirm/", views.PasswordResetConfirmView.as_view(),
          name="auth-password-reset-confirm"),
+    # 404 until phone sign-in is switched on (PHONE_SIGN_IN_ENABLED).
+    path("auth/phone/code/", phone_views.PhoneCodeView.as_view(), name="auth-phone-code"),
+    path("auth/phone/sign-in/", phone_views.PhoneSignInView.as_view(),
+         name="auth-phone-sign-in"),
+    path("auth/phone/link/code/", phone_views.PhoneLinkCodeView.as_view(),
+         name="auth-phone-link-code"),
+    path("auth/phone/link/", phone_views.PhoneLinkView.as_view(), name="auth-phone-link"),
+    path("auth/account/", phone_views.AccountDeleteView.as_view(), name="auth-account"),
+    path("auth/account/code/", phone_views.AccountDeleteCodeView.as_view(),
+         name="auth-account-code"),
     path("auth/token/", _ThrottledTokenView.as_view(), name="auth-token"),
     path("auth/token/refresh/", jwt.TokenRefreshView.as_view(), name="auth-token-refresh"),
     path("auth/token/verify/", jwt.TokenVerifyView.as_view(), name="auth-token-verify"),

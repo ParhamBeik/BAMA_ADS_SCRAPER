@@ -47,6 +47,8 @@ const ListingDetail = lazy(() =>
 const Control = lazy(() =>
   import("./pages/Control").then((m) => ({ default: m.Control })),
 );
+const Terms = lazy(() => import("./pages/Legal").then((m) => ({ default: m.Terms })));
+const Privacy = lazy(() => import("./pages/Legal").then((m) => ({ default: m.Privacy })));
 const Methodology = lazy(() =>
   import("./pages/Methodology").then((m) => ({ default: m.Methodology })),
 );
@@ -148,7 +150,7 @@ function AppShell() {
       <AppHeader />
       <ScrollToTop />
       <main id="main" tabIndex={-1}
-            className="mx-auto max-w-[1280px] px-4 pt-2 pb-24 sm:px-6 lg:pb-16">
+            className="site-main mx-auto max-w-[1280px] px-4 pt-2 pb-8 sm:px-6">
         <Routes>
           {/* Four tabs: home, price lookup, cars, mine. */}
           <Route path="/" element={<Lazy><Home /></Lazy>} />
@@ -159,6 +161,8 @@ function AppShell() {
           <Route path="/analyse" element={<Moved to="/price" />} />
           <Route path="/budget" element={<Moved to="/price" add={{ mode: "budget" }} />} />
           <Route path="/methodology" element={<Lazy><Methodology /></Lazy>} />
+          <Route path="/terms" element={<Lazy><Terms /></Lazy>} />
+          <Route path="/privacy" element={<Lazy><Privacy /></Lazy>} />
           {/* Where the pages were before the four tabs, filters kept. */}
           <Route path="/models" element={<Moved to="/price" />} />
           <Route path="/pulse" element={<Moved to="/" />} />
@@ -192,6 +196,10 @@ function AppShell() {
           <Route path="*" element={<NotFound />} />
         </Routes>
       </main>
+      <footer className="site-foot">
+        <Link to="/terms">شرایط استفاده</Link>
+        <Link to="/privacy">حریم خصوصی</Link>
+      </footer>
       <MobileNav />
     </div>
   );

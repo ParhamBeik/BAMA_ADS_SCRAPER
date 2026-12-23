@@ -18,6 +18,7 @@
 import { NavLink, useNavigate } from "react-router-dom";
 import { Activity, Car, House, LogOut, Moon, Sun, MonitorCog, Tag, User } from "lucide-react";
 import { useAuth } from "@/auth";
+import { faName } from "@/format";
 import { useTheme, type ThemeChoice } from "@/theme";
 import { BrandMark } from "@/ui";
 import { useUnreadAlerts } from "@/alerts";
@@ -110,7 +111,7 @@ function AccountMenu() {
             load and then never showed anywhere. */}
         <DropdownMenuLabel className="font-normal">
           <span className="text-muted-foreground text-xs">وارد شده با</span>
-          <span dir="ltr" className="block truncate font-mono text-xs">{user.email}</span>
+          <span dir="ltr" className="block truncate font-mono text-xs">{user.email || faName(user.phone)}</span>
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
         {/* Below sm the toggle group is hidden, so the theme has to be reachable

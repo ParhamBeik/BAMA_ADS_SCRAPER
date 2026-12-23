@@ -31,6 +31,8 @@ from django.contrib.postgres.fields import ArrayField
 from django.db import models
 from django.utils import timezone
 
+PHONE_ONLY_DOMAIN = "phone.invalid"
+
 
 class UserManager(BaseUserManager):
     """Email-based user manager (no usernames)."""
@@ -51,6 +53,15 @@ class UserManager(BaseUserManager):
         extra_fields.setdefault("is_superuser", False)
         return self._create_user(email, password, **extra_fields)
 
+    def create_phone_user(self, number):
+        """Someone who signs in by phone code and has no email or password.
+
+        ``email`` is this table's sign-in key and may not be empty, so the row
+        gets a random address nobody can receive mail at (``.invalid`` never
+        resolves). It is never shown; code asks ``User.has_email`` instead.
+        """
+        return self.create_user(email=f"{uuid.uuid4().hex}@{PHONE_ONLY_DOMAIN}", phone=number)
+
     def create_superuser(self, email, password=None, **extra_fields):
         extra_fields.setdefault("is_staff", True)
         extra_fields.setdefault("is_superuser", True)
@@ -67,6 +78,9 @@ class User(AbstractBaseUser, PermissionsMixin):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     email = models.EmailField(unique=True)
     full_name = models.CharField(max_length=255, blank=True)
+    # A proven Iranian mobile number, always as `+989121234567` (accounts.phone).
+    # Null for everyone who never added one. Unique: one number, one account.
+    phone = models.CharField(max_length=16, unique=True, null=True, blank=True)
     is_active = models.BooleanField(default=True)
     is_staff = models.BooleanField(default=False)
     date_joined = models.DateTimeField(default=timezone.now)
@@ -82,6 +96,11 @@ class User(AbstractBaseUser, PermissionsMixin):
 
     def __str__(self) -> str:
         return self.email
+
+    @property
+    def has_email(self) -> bool:
+        """False for a phone-only account, whose stored address is a placeholder."""
+        return not self.email.endswith(f"@{PHONE_ONLY_DOMAIN}")
 
 
 class Favorite(models.Model):
