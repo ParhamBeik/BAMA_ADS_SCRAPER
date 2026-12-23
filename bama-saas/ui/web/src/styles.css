@@ -1872,3 +1872,9 @@ body:has(.legal) { background: var(--p-bg); }
 .legal li { margin-bottom: 6px; }
 .legal a { display: inline-flex; align-items: center; min-height: 44px; color: inherit; font-weight: 700; text-decoration: underline; text-underline-offset: 5px; }
 .legal-draft { padding: 14px 16px; border: 2px solid var(--p-ink); border-radius: 8px; }
+
+/* A full-size target for a thumb. On the links the padding is inline, so the
+   text around them does not move. */
+.auth-field .auth-icon-button { width: 44px; height: 44px; inset-inline-end: 2px; }
+.phone-note a, .auth-footer a, .auth-inline-link { padding-block: 13px; }
+.phone-note + .phone-code { margin-top: 16px; }
