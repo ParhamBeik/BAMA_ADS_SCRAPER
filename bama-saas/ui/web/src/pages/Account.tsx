@@ -42,6 +42,13 @@ function humanPasswordError(err: unknown): string {
   return "لطفاً اطلاعات واردشده را بررسی کنید.";
 }
 
+/**
+ * Home, with a fresh page load. Clearing the user first would send this private
+ * page to the sign-in screen before home had loaded, and a fresh load also
+ * leaves nothing of this person in memory.
+ */
+const goHome = () => window.location.assign("/");
+
 export function Account() {
   const { user, logout, phoneEnabled } = useAuth();
   const navigate = useNavigate();
@@ -57,6 +64,7 @@ export function Account() {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [killing, setKilling] = useState(false);
   const [killError, setKillError] = useState<string | null>(null);
+  const [leaveError, setLeaveError] = useState<string | null>(null);
 
   const checks = passwordChecks(next);
   const matches = Boolean(next) && next === confirm;
@@ -117,8 +125,13 @@ export function Account() {
   }
 
   async function signOut() {
-    navigate("/");  // first, or this private page would ask the reader to sign in again
-    await logout();
+    setLeaveError(null);
+    try {
+      await api.post("/api/auth/logout/");
+      goHome();
+    } catch (err) {
+      setLeaveError(humanError(err));
+    }
   }
 
   return (
@@ -131,6 +144,7 @@ export function Account() {
           خروج از همه دستگاه‌ها نشست‌های دیگر را می‌بندد. این دستگاه هم خارج
           می‌شود و باید دوباره وارد شوید.
         </p></HowWeKnow>
+        <FormError message={leaveError} />
         <div className="account-actions">
           <Button variant="outline" onClick={signOut}>خروج از این دستگاه</Button>
           <Button variant="outline" onClick={() => setConfirmOpen(true)}>
@@ -295,8 +309,7 @@ function PhoneCard() {
 
 /** Delete this account for good, behind a window that lists what goes. */
 function DeleteCard() {
-  const { user, logout, phoneEnabled } = useAuth();
-  const navigate = useNavigate();
+  const { user, phoneEnabled } = useAuth();
   const [open, setOpen] = useState(false);
   const [done, setDone] = useState(false);
   const [password, setPassword] = useState("");
@@ -310,16 +323,13 @@ function DeleteCard() {
       ? "حذف این حساب با کد پیامکی تأیید می‌شود و ارسال کد الان خاموش است."
       : null;
 
-  async function change(next: boolean) {
+  function change(next: boolean) {
     if (busy) return;
+    if (done) return goHome();
     setOpen(next);
     setPassword("");
     setShow(false);
     setError(null);
-    if (!next && done) {
-      navigate("/");
-      await logout();
-    }
   }
 
   async function withPassword(event: FormEvent) {
@@ -345,10 +355,10 @@ function DeleteCard() {
       </p>
       {!blocked && (
         <div className="account-actions">
-          <Button variant="outline" onClick={() => void change(true)}>حذف حساب</Button>
+          <Button variant="outline" onClick={() => change(true)}>حذف حساب</Button>
         </div>
       )}
-      <Dialog open={open} onOpenChange={(next) => void change(next)}>
+      <Dialog open={open} onOpenChange={change}>
         <DialogContent className="account-delete" showCloseButton={false}>
           <DialogHeader>
             <DialogTitle>{done ? "حساب شما حذف شد" : "حساب حذف شود؟"}</DialogTitle>
@@ -359,7 +369,7 @@ function DeleteCard() {
             </DialogDescription>
           </DialogHeader>
           {done ? (
-            <Button className="min-h-11" onClick={() => void change(false)}>رفتن به خانه</Button>
+            <Button className="min-h-11" onClick={() => change(false)}>رفتن به خانه</Button>
           ) : (
             <>
               <div>
@@ -382,10 +392,10 @@ function DeleteCard() {
                     show={show} onToggle={() => setShow((v) => !v)}
                     autoComplete="current-password" placeholder="گذرواژه حساب"
                   />
-                  <Button type="submit" variant="destructive" className="min-h-11"
+                  <button type="submit" className="primary auth-submit danger-submit"
                           disabled={!password || busy}>
                     {busy ? "در حال حذف…" : "حذف همیشگی حساب"}
-                  </Button>
+                  </button>
                 </form>
               ) : (
                 <PhoneCode
@@ -397,7 +407,7 @@ function DeleteCard() {
                   }}
                 />
               )}
-              <Button variant="ghost" className="min-h-11" onClick={() => void change(false)}>
+              <Button variant="ghost" className="min-h-11" onClick={() => change(false)}>
                 انصراف
               </Button>
             </>
