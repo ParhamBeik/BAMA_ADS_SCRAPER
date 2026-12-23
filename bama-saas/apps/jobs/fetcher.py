@@ -42,6 +42,7 @@ from apps.common.parsing import (
     PAGE_SIZE,
     extract_ad,
     parse_publish_time,
+    strip_nul,
 )
 from apps.core.coverage import consecutive_blocks, known_feed_depth, recent_runs
 from apps.core.models import FetchRun, PageCoverage
@@ -400,7 +401,7 @@ def fetch_page(session: requests.Session, page: int, request_timeout: int) -> li
         logger.warning("event=bama_http_error page=%d status=%s retryable=%s",
                        page, getattr(response, "status_code", "unknown"), _retryable(exc))
         raise
-    ads = response.json().get("data", {}).get("ads", [])
+    ads = strip_nul(response.json()).get("data", {}).get("ads", [])
     return [ad for ad in ads if isinstance(ad, dict) and ad.get("type") != "banner"]
 
 

@@ -173,6 +173,18 @@ def parse_mileage(raw: Any) -> int | None:
 # ---------------------------------------------------------------------------
 
 
+def strip_nul(value: Any) -> Any:
+    """``value`` without NUL characters, at any depth. PostgreSQL stores none,
+    in text or in JSON."""
+    if isinstance(value, str):
+        return value.replace("\x00", "")
+    if isinstance(value, list):
+        return [strip_nul(v) for v in value]
+    if isinstance(value, dict):
+        return {strip_nul(k): strip_nul(v) for k, v in value.items()}
+    return value
+
+
 def extract_ad(payload: dict[str, Any], observed_at: datetime) -> dict[str, Any] | None:
     """Flatten one Bama payload into the ad's query-friendly columns.
 
