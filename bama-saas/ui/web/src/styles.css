@@ -1697,9 +1697,13 @@ a.text-muted-foreground { color: var(--muted); }
 /* Fixed at the cheap edge: following the marker cut it off in narrow cards. */
 .price-strip span { top: 0; inset-inline-start: 0; font-size: 14px; font-weight: 700; color: var(--verdict, var(--p-ink)); white-space: nowrap; }
 
-/* Edge to edge, from inside the page's centred column. */
+/* Edge to edge, from inside the page's centred column. 100vw counts a classic
+   scrollbar, so each side can lose half of one: the border keeps the colour out
+   to the edge while everything placed by percentage stays 16px inside it. */
 .price-tape { margin: 0 calc(50% - 50vw); font-variant-numeric: tabular-nums; }
 .tape-face { position: relative; height: 226px; background: var(--tape); color: var(--tape-ink); }
+.tape-face, .tape-numbers { border: 0 solid var(--tape); border-inline-width: 16px; }
+.tape-numbers { border-color: var(--tape-ink); }
 .tape-face > * { position: absolute; }
 .tape-face s { bottom: 0; width: 1.5px; height: 14px; background: currentColor; transform: translateX(50%); }
 .tape-face s.major { width: 3px; height: 32px; }
@@ -1710,8 +1714,8 @@ a.text-muted-foreground { color: var(--muted); }
   border-inline-style: dashed;
 }
 .tape-end { top: 14px; font-weight: 700; }
-.tape-end.cheap { inset-inline-start: 16px; }
-.tape-end.dear { inset-inline-end: 16px; }
+.tape-end.cheap { inset-inline-start: 0; }
+.tape-end.dear { inset-inline-end: 0; }
 .tape-label {
   bottom: 138px; transform: translateX(50%);
   text-align: center; white-space: nowrap; font-weight: 700; line-height: 1.35;
